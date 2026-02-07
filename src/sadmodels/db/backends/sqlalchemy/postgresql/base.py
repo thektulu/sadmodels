@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.utils.asyncio import async_unsafe
+from sadmodels.extracted.django.utils.functional import cached_property
 from sadmodels.extracted.django.db.backends.postgresql.base import (
     DatabaseWrapper as DjangoPostgreSQLDatabaseWrapper,
     is_psycopg3,
@@ -67,6 +68,22 @@ class DatabaseWrapper(DjangoPostgreSQLDatabaseWrapper):
         dbapi_connection = unwrap_dbapi_connection(self.connection)
         with self.wrap_database_errors:
             dbapi_connection.autocommit = autocommit
+
+    def _configure_timezone(self, connection):
+        dbapi_connection = unwrap_dbapi_connection(connection)
+        conn_timezone_name = dbapi_connection.info.parameter_status("TimeZone")
+        timezone_name = self.timezone_name
+        if timezone_name and conn_timezone_name != timezone_name:
+            with dbapi_connection.cursor() as cursor:
+                cursor.execute(self.ops.set_time_zone_sql(), [timezone_name])
+            return True
+        return False
+
+    @cached_property
+    def pg_version(self):
+        with self.temporary_connection():
+            dbapi_connection = unwrap_dbapi_connection(self.connection)
+            return dbapi_connection.info.server_version
 
     @async_unsafe
     def close(self):

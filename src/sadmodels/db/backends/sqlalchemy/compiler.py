@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import and_, column, delete, insert, not_, or_, select, table, update
+from sqlalchemy import and_, column, delete, func, insert, literal, not_, or_, select, table, update
 from sqlalchemy.dialects import postgresql as sa_postgresql
 from sqlalchemy.dialects import sqlite as sa_sqlite
 
 from sadmodels.extracted.django.core.exceptions import FieldError, FullResultSet
 from sadmodels.extracted.django.db.models.constants import LOOKUP_SEP
-from sadmodels.extracted.django.db.models.expressions import Col, Value
+from sadmodels.extracted.django.db.models.expressions import Col, Star, Value
+from sadmodels.extracted.django.db.models.aggregates import Count
 from sadmodels.extracted.django.db.models.lookups import Lookup
 from sadmodels.extracted.django.db.models.sql.compiler import (
     SQLAggregateCompiler,
@@ -21,9 +21,10 @@ from sadmodels.extracted.django.db.models.sql.compiler import (
 from sadmodels.extracted.django.db.models.sql.where import AND, OR, WhereNode
 
 
-@dataclass(frozen=True)
-class _UnsupportedTranslation(Exception):
-    reason: str
+class _UnsupportedTranslation(NotImplementedError):
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(f"SQLAlchemy compiler hard-cut: {reason}")
 
 
 def _dialect_for(connection):
@@ -51,6 +52,11 @@ def _model_table(model):
     opts = model._meta
     columns = [column(field.column) for field in opts.concrete_fields]
     return table(opts.db_table, *columns)
+
+
+def _count_active_tables(query) -> int:
+    query.get_initial_alias()
+    return query.count_active_tables()
 
 
 def _column_for_lookup(lhs, sa_table):
@@ -143,6 +149,24 @@ def _translate_order_by(query, sa_table):
     return order_by
 
 
+def _translate_select_expression(expr, sa_table):
+    if isinstance(expr, Col):
+        return sa_table.c[expr.target.column]
+    if isinstance(expr, Value):
+        return literal(expr.value)
+    if isinstance(expr, Count):
+        if expr.filter is not None or expr.default is not None or expr.order_by is not None:
+            raise _UnsupportedTranslation("Filtered/default/order_by Count() is not supported.")
+        source_expr = expr.get_source_expressions()[0]
+        if isinstance(source_expr, Star):
+            return func.count()
+        if isinstance(source_expr, Col):
+            target_col = sa_table.c[source_expr.target.column]
+            return func.count(target_col.distinct()) if expr.distinct else func.count(target_col)
+        raise _UnsupportedTranslation("Count() source expression is not supported.")
+    raise _UnsupportedTranslation("Non-column select expression.")
+
+
 class SQLCompiler(ExtractedSQLCompiler):
     """
     SQLAlchemy-Core compilation path for simple single-table SELECT queries.
@@ -158,7 +182,7 @@ class SQLCompiler(ExtractedSQLCompiler):
             return False
         if self.query.select_for_update:
             return False
-        if self.query.count_active_tables() != 1:
+        if _count_active_tables(self.query) != 1:
             return False
         if self.query.distinct_fields:
             return False
@@ -166,48 +190,45 @@ class SQLCompiler(ExtractedSQLCompiler):
 
     def as_sql(self, with_limits=True, with_col_aliases=False):
         if not self._is_translatable():
-            return super().as_sql(with_limits=with_limits, with_col_aliases=with_col_aliases)
-
-        try:
-            extra_select, _order_by, group_by = self.pre_sql_setup(
-                with_col_aliases=with_col_aliases
+            raise _UnsupportedTranslation(
+                "Only single-table, non-combined, non-select_related selects are supported."
             )
-            if extra_select or group_by or self.having or self.qualify:
-                raise _UnsupportedTranslation(
-                    "Select has grouping/extra/having/qualify not supported by SA compiler."
-                )
 
-            sa_table = _model_table(self.query.model)
-            select_cols = []
-            for expr, _, alias in self.select:
-                if not isinstance(expr, Col):
-                    raise _UnsupportedTranslation("Non-column select expression.")
-                col_expr = sa_table.c[expr.target.column]
-                if alias:
-                    col_expr = col_expr.label(alias)
-                select_cols.append(col_expr)
+        extra_select, _order_by, group_by = self.pre_sql_setup(
+            with_col_aliases=with_col_aliases
+        )
+        if extra_select or group_by or self.having or self.qualify:
+            raise _UnsupportedTranslation(
+                "Select has grouping/extra/having/qualify not supported by SA compiler."
+            )
 
-            stmt = select(*select_cols).select_from(sa_table)
+        sa_table = _model_table(self.query.model)
+        select_cols = []
+        for expr, _, alias in self.select:
+            col_expr = _translate_select_expression(expr, sa_table)
+            if alias:
+                col_expr = col_expr.label(alias)
+            select_cols.append(col_expr)
 
-            where_expr = _translate_where(self.where, sa_table)
-            if where_expr is not None:
-                stmt = stmt.where(where_expr)
+        stmt = select(*select_cols).select_from(sa_table)
 
-            if self.query.distinct:
-                stmt = stmt.distinct()
+        where_expr = _translate_where(self.where, sa_table)
+        if where_expr is not None:
+            stmt = stmt.where(where_expr)
 
-            for order_expr in _translate_order_by(self.query, sa_table):
-                stmt = stmt.order_by(order_expr)
+        if self.query.distinct:
+            stmt = stmt.distinct()
 
-            if with_limits and self.query.is_sliced:
-                if self.query.high_mark is not None:
-                    stmt = stmt.limit(self.query.high_mark - self.query.low_mark)
-                if self.query.low_mark:
-                    stmt = stmt.offset(self.query.low_mark)
+        for order_expr in _translate_order_by(self.query, sa_table):
+            stmt = stmt.order_by(order_expr)
 
-            return _compiled_sql_and_params(stmt, self.connection)
-        except _UnsupportedTranslation:
-            return super().as_sql(with_limits=with_limits, with_col_aliases=with_col_aliases)
+        if with_limits and self.query.is_sliced:
+            if self.query.high_mark is not None:
+                stmt = stmt.limit(self.query.high_mark - self.query.low_mark)
+            if self.query.low_mark:
+                stmt = stmt.offset(self.query.low_mark)
+
+        return _compiled_sql_and_params(stmt, self.connection)
 
 
 class SQLInsertCompiler(ExtractedSQLInsertCompiler):
@@ -221,113 +242,103 @@ class SQLInsertCompiler(ExtractedSQLInsertCompiler):
 
     def as_sql(self):
         if not self._can_translate():
-            return super().as_sql()
+            raise _UnsupportedTranslation(
+                "Insert supports only plain fields without conflict/update clauses."
+            )
 
-        try:
-            sa_table = _model_table(self.query.model)
-            fields = list(self.query.fields)
-            rows = []
-            for obj in self.query.objs:
-                row = {}
-                for field in fields:
-                    value = self.pre_save_val(field, obj)
-                    value = self.prepare_value(field, value)
-                    if hasattr(value, "as_sql"):
-                        raise _UnsupportedTranslation(
-                            "Insert expressions/default expressions not supported."
-                        )
-                    row[field.column] = value
-                rows.append(row)
+        sa_table = _model_table(self.query.model)
+        fields = list(self.query.fields)
+        rows = []
+        for obj in self.query.objs:
+            row = {}
+            for field in fields:
+                value = self.pre_save_val(field, obj)
+                value = self.prepare_value(field, value)
+                if hasattr(value, "as_sql"):
+                    raise _UnsupportedTranslation(
+                        "Insert expressions/default expressions not supported."
+                    )
+                row[field.column] = value
+            rows.append(row)
 
-            stmt = insert(sa_table)
-            stmt = stmt.values(rows[0] if len(rows) == 1 else rows)
+        stmt = insert(sa_table)
+        stmt = stmt.values(rows[0] if len(rows) == 1 else rows)
 
-            if self.returning_fields:
-                returning_cols = [sa_table.c[f.column] for f in self.returning_fields]
-                stmt = stmt.returning(*returning_cols)
-                self.returning_params = ()
+        if self.returning_fields:
+            returning_cols = [sa_table.c[f.column] for f in self.returning_fields]
+            stmt = stmt.returning(*returning_cols)
+            self.returning_params = ()
 
-            sql, params = _compiled_sql_and_params(stmt, self.connection)
-            return [(sql, params)]
-        except _UnsupportedTranslation:
-            return super().as_sql()
+        sql, params = _compiled_sql_and_params(stmt, self.connection)
+        return [(sql, params)]
 
 
 class SQLDeleteCompiler(ExtractedSQLDeleteCompiler):
     def as_sql(self):
-        if self.query.count_active_tables() != 1:
-            return super().as_sql()
-        try:
-            sa_table = _model_table(self.query.model)
-            stmt = delete(sa_table)
-            where_expr = _translate_where(self.query.where, sa_table)
-            if where_expr is not None:
-                stmt = stmt.where(where_expr)
-            return _compiled_sql_and_params(stmt, self.connection)
-        except _UnsupportedTranslation:
-            return super().as_sql()
+        if _count_active_tables(self.query) != 1:
+            raise _UnsupportedTranslation("Delete supports only single-table queries.")
+        sa_table = _model_table(self.query.model)
+        stmt = delete(sa_table)
+        where_expr = _translate_where(self.query.where, sa_table)
+        if where_expr is not None:
+            stmt = stmt.where(where_expr)
+        return _compiled_sql_and_params(stmt, self.connection)
 
 
 class SQLUpdateCompiler(ExtractedSQLUpdateCompiler):
     def as_sql(self):
-        try:
-            self.pre_sql_setup()
-        except Exception:
-            return super().as_sql()
+        self.pre_sql_setup()
 
         if not self.query.values:
             return "", ()
         if self.query.related_updates:
-            return super().as_sql()
+            raise _UnsupportedTranslation("Related model updates are not supported.")
         if self.query.count_active_tables() != 1:
-            return super().as_sql()
+            raise _UnsupportedTranslation("Update supports only single-table queries.")
 
-        try:
-            sa_table = _model_table(self.query.model)
-            assignments = {}
-            for field, model, val in self.query.values:
-                if model is not self.query.model._meta.concrete_model:
-                    raise _UnsupportedTranslation("Related model updates are not supported.")
-                if hasattr(val, "resolve_expression"):
-                    val = val.resolve_expression(
-                        self.query, allow_joins=False, for_save=True
+        sa_table = _model_table(self.query.model)
+        assignments = {}
+        for field, model, val in self.query.values:
+            if model is not self.query.model._meta.concrete_model:
+                raise _UnsupportedTranslation("Related model updates are not supported.")
+            if hasattr(val, "resolve_expression"):
+                val = val.resolve_expression(
+                    self.query, allow_joins=False, for_save=True
+                )
+                if val.contains_aggregate:
+                    raise FieldError(
+                        f"Aggregate functions are not allowed in this query ({field.name}={val!r})."
                     )
-                    if val.contains_aggregate:
-                        raise FieldError(
-                            f"Aggregate functions are not allowed in this query ({field.name}={val!r})."
-                        )
-                    if val.contains_over_clause:
-                        raise FieldError(
-                            f"Window expressions are not allowed in this query ({field.name}={val!r})."
-                        )
-                elif hasattr(val, "prepare_database_save"):
-                    if field.remote_field:
-                        val = val.prepare_database_save(field)
-                    else:
-                        raise TypeError(
-                            "Tried to update field %s with a model instance, %r. "
-                            "Use a value compatible with %s."
-                            % (field, val, field.__class__.__name__)
-                        )
+                if val.contains_over_clause:
+                    raise FieldError(
+                        f"Window expressions are not allowed in this query ({field.name}={val!r})."
+                    )
+            elif hasattr(val, "prepare_database_save"):
+                if field.remote_field:
+                    val = val.prepare_database_save(field)
+                else:
+                    raise TypeError(
+                        "Tried to update field %s with a model instance, %r. "
+                        "Use a value compatible with %s."
+                        % (field, val, field.__class__.__name__)
+                    )
 
-                val = field.get_db_prep_save(val, connection=self.connection)
-                if hasattr(val, "as_sql"):
-                    raise _UnsupportedTranslation("Expression updates are not supported.")
-                assignments[field.column] = val
+            val = field.get_db_prep_save(val, connection=self.connection)
+            if hasattr(val, "as_sql"):
+                raise _UnsupportedTranslation("Expression updates are not supported.")
+            assignments[field.column] = val
 
-            stmt = update(sa_table).values(**assignments)
-            where_expr = _translate_where(self.query.where, sa_table)
-            if where_expr is not None:
-                stmt = stmt.where(where_expr)
+        stmt = update(sa_table).values(**assignments)
+        where_expr = _translate_where(self.query.where, sa_table)
+        if where_expr is not None:
+            stmt = stmt.where(where_expr)
 
-            if self.returning_fields:
-                returning_cols = [sa_table.c[f.column] for f in self.returning_fields]
-                stmt = stmt.returning(*returning_cols)
-                self.returning_params = ()
+        if self.returning_fields:
+            returning_cols = [sa_table.c[f.column] for f in self.returning_fields]
+            stmt = stmt.returning(*returning_cols)
+            self.returning_params = ()
 
-            return _compiled_sql_and_params(stmt, self.connection)
-        except _UnsupportedTranslation:
-            return super().as_sql()
+        return _compiled_sql_and_params(stmt, self.connection)
 
 
 __all__ = [

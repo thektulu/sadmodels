@@ -136,12 +136,16 @@ def _copy_databases(
 def _reset_db_runtime_state() -> None:
     try:
         from sadmodels.extracted.django.db import connections, router
+        from asgiref.local import Local
     except Exception:
         return
     try:
         connections.close_all()
     except Exception:
         pass
+    # Drop per-thread cached wrappers so the next access rebuilds wrappers
+    # with the currently configured backend class.
+    connections._connections = Local(connections.thread_critical)
     connections._settings = None
     connections.__dict__.pop("settings", None)
     router._routers = None
