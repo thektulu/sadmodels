@@ -125,3 +125,101 @@ def test_sqlalchemy_postgres_sa_annotate_and_update():
 def test_sqlalchemy_postgres_compiler_module_is_active():
     compiler_cls = connection.ops.compiler("SQLCompiler")
     assert compiler_cls.__module__ == "sadmodels.db.backends.sqlalchemy.compiler"
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_lookup_extensions():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="Alpha", quantity=1)
+    pg_item.objects.create(name="beta", quantity=3)
+    pg_item.objects.create(name="aLpHaX", quantity=5)
+    pg_item.objects.create(name="gamma", quantity=8)
+
+    assert list(
+        pg_item.objects.filter(name__iexact="alpha")
+        .order_by("id")
+        .values_list("name", flat=True)
+    ) == ["Alpha"]
+    assert list(
+        pg_item.objects.filter(name__icontains="LPH")
+        .order_by("id")
+        .values_list("name", flat=True)
+    ) == ["Alpha", "aLpHaX"]
+    assert list(
+        pg_item.objects.filter(quantity__range=(2, 5))
+        .order_by("id")
+        .values_list("name", flat=True)
+    ) == ["beta", "aLpHaX"]
+    assert list(
+        pg_item.objects.filter(name__regex=r"^A.*a$")
+        .order_by("id")
+        .values_list("name", flat=True)
+    ) == ["Alpha"]
+    assert list(
+        pg_item.objects.filter(name__iregex=r"^a.*x$")
+        .order_by("id")
+        .values_list("name", flat=True)
+    ) == ["aLpHaX"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_f_and_combined_expressions():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="Alpha", quantity=3)
+    pg_item.objects.create(name="Beta", quantity=8)
+
+    computed = list(
+        pg_item.objects.order_by("id")
+        .annotate(
+            plus_two=models.F("quantity") + 2,
+            wrapped=models.ExpressionWrapper(
+                models.F("quantity") * 2, output_field=models.IntegerField()
+            ),
+        )
+        .values_list("plus_two", "wrapped")
+    )
+    assert computed == [(5, 6), (10, 16)]
+
+    item = pg_item.objects.create(name="Counter", quantity=6)
+    pg_item.objects.filter(pk=item.pk).update(quantity=models.F("quantity") + 4)
+    pg_item.objects.filter(pk=item.pk).update(quantity=models.F("quantity").bitand(7))
+    assert pg_item.objects.get(pk=item.pk).quantity == 2
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_case_when_for_annotation_and_update():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="low", quantity=2)
+    pg_item.objects.create(name="mid", quantity=6)
+    pg_item.objects.create(name="high", quantity=10)
+
+    buckets = list(
+        pg_item.objects.order_by("id")
+        .annotate(
+            bucket=models.Case(
+                models.When(quantity__gte=8, then=models.Value("high")),
+                models.When(
+                    models.Q(quantity__gte=4) & models.Q(quantity__lt=8),
+                    then=models.Value("mid"),
+                ),
+                default=models.Value("low"),
+                output_field=models.CharField(max_length=8),
+            )
+        )
+        .values_list("bucket", flat=True)
+    )
+    assert buckets == ["low", "mid", "high"]
+
+    pg_item.objects.update(
+        quantity=models.Case(
+            models.When(quantity__lt=5, then=models.F("quantity") + 100),
+            models.When(
+                models.Q(quantity__gte=5) & models.Q(quantity__lt=9),
+                then=models.F("quantity") + 10,
+            ),
+            default=models.F("quantity"),
+            output_field=models.IntegerField(),
+        )
+    )
+    quantities = list(pg_item.objects.order_by("id").values_list("quantity", flat=True))
+    assert quantities == [102, 16, 10]

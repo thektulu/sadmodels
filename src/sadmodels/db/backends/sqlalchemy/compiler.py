@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import (
     and_,
+    case as sa_case,
     column,
     delete,
     func,
@@ -21,7 +22,18 @@ from sqlalchemy.sql import visitors
 
 from sadmodels.extracted.django.core.exceptions import FieldError, FullResultSet
 from sadmodels.extracted.django.db.models.constants import LOOKUP_SEP
-from sadmodels.extracted.django.db.models.expressions import Col, Star, Value
+from sadmodels.extracted.django.db.models.expressions import (
+    Case,
+    Col,
+    Combinable,
+    CombinedExpression,
+    ExpressionWrapper,
+    F,
+    RawSQL,
+    Star,
+    Value,
+    When,
+)
 from sadmodels.extracted.django.db.models.aggregates import Count
 from sadmodels.extracted.django.db.models.lookups import Lookup
 from sadmodels.extracted.django.db.models.sql.compiler import (
@@ -82,31 +94,177 @@ def _column_for_lookup(lhs, sa_table):
     return sa_table.c[column_name]
 
 
-def _value_for_lookup(rhs):
-    if isinstance(rhs, SAExpression):
-        return rhs
+def _is_sa_clause_element(value) -> bool:
+    return hasattr(value, "_compiler_dispatch")
+
+
+def _resolve_field(model, field_name):
+    try:
+        return model._meta.get_field(field_name)
+    except Exception:
+        for field in model._meta.concrete_fields:
+            if field.attname == field_name:
+                return field
+        raise _UnsupportedTranslation(
+            f"Model {model.__qualname__!r} has no field {field_name!r} for SA ref."
+        )
+
+
+def _resolve_column_for_ref(model, field_name, sa_table):
+    if field_name == "pk":
+        field_name = model._meta.pk.name
+    if LOOKUP_SEP in field_name:
+        raise _UnsupportedTranslation(
+            "Joined/transformed field refs are not supported in this compiler stage."
+        )
+    field = _resolve_field(model, field_name)
+    if field.column not in sa_table.c:
+        raise _UnsupportedTranslation(
+            f"Resolved SA ref column {field.column!r} not present in query table."
+        )
+    return sa_table.c[field.column]
+
+
+def _translate_count_expression(expr, sa_table, query, connection):
+    if expr.filter is not None or expr.default is not None or expr.order_by is not None:
+        raise _UnsupportedTranslation("Filtered/default/order_by Count() is not supported.")
+    source_expr = expr.get_source_expressions()[0]
+    if isinstance(source_expr, Star):
+        return func.count()
+    target_expr = _translate_expression(source_expr, sa_table, query, connection)
+    return func.count(target_expr.distinct()) if expr.distinct else func.count(target_expr)
+
+
+def _translate_combined_expression(expr, sa_table, query, connection):
+    lhs = _translate_expression(expr.lhs, sa_table, query, connection)
+    rhs = _translate_expression(expr.rhs, sa_table, query, connection)
+
+    connector = expr.connector
+    if connector == Combinable.ADD:
+        return lhs + rhs
+    if connector == Combinable.SUB:
+        return lhs - rhs
+    if connector == Combinable.MUL:
+        return lhs * rhs
+    if connector == Combinable.DIV:
+        return lhs / rhs
+    if connector == Combinable.MOD:
+        return lhs % rhs
+    if connector == Combinable.BITAND:
+        return lhs.op("&")(rhs)
+    if connector == Combinable.BITOR:
+        return lhs.op("|")(rhs)
+    if connector == Combinable.BITLEFTSHIFT:
+        return lhs.op("<<")(rhs)
+    if connector == Combinable.BITRIGHTSHIFT:
+        return lhs.op(">>")(rhs)
+    if connector == Combinable.BITXOR:
+        if connection.vendor == "sqlite":
+            # Django SQLite backend registers BITXOR() user function.
+            return func.BITXOR(lhs, rhs)
+        return lhs.op("#")(rhs)
+    raise _UnsupportedTranslation(
+        f"CombinedExpression connector {connector!r} is not supported."
+    )
+
+
+def _translate_when_condition(condition, sa_table, query, connection):
+    if isinstance(condition, WhereNode):
+        translated = _translate_where(condition, sa_table, query, connection)
+        if translated is None:
+            raise _UnsupportedTranslation("When() condition resolved to empty predicate.")
+        return translated
+    if isinstance(condition, Lookup):
+        return _translate_lookup(condition, sa_table, query, connection)
+    if hasattr(condition, "resolve_expression"):
+        return _translate_expression(condition, sa_table, query, connection)
+    raise _UnsupportedTranslation(
+        f"When() condition type {condition.__class__.__name__!r} is not supported."
+    )
+
+
+def _translate_case_expression(expr, sa_table, query, connection):
+    when_pairs = []
+    for when in expr.cases:
+        if not isinstance(when, When):
+            raise _UnsupportedTranslation("Case() contains a non-When case entry.")
+        cond_expr = _translate_when_condition(when.condition, sa_table, query, connection)
+        result_expr = _translate_expression(when.result, sa_table, query, connection)
+        when_pairs.append((cond_expr, result_expr))
+    default_expr = _translate_expression(expr.default, sa_table, query, connection)
+    if not when_pairs:
+        return default_expr
+    return sa_case(*when_pairs, else_=default_expr)
+
+
+def _translate_expression(expr, sa_table, query, connection):
+    if isinstance(expr, SAExpression):
+        return _resolve_sa_expression(expr, query, sa_table)
+    if isinstance(expr, RawSQL):
+        raise _UnsupportedTranslation(
+            "RawSQL is forbidden in SQLAlchemy compiler; use SA(...)."
+        )
+    if isinstance(expr, Col):
+        return _column_for_lookup(expr, sa_table)
+    if isinstance(expr, F):
+        return _resolve_column_for_ref(query.model, expr.name, sa_table)
+    if isinstance(expr, Value):
+        return literal(expr.value)
+    if isinstance(expr, ExpressionWrapper):
+        return _translate_expression(expr.expression, sa_table, query, connection)
+    if isinstance(expr, CombinedExpression):
+        return _translate_combined_expression(expr, sa_table, query, connection)
+    if isinstance(expr, Case):
+        return _translate_case_expression(expr, sa_table, query, connection)
+    if isinstance(expr, When):
+        raise _UnsupportedTranslation("Standalone When() is not supported; use inside Case().")
+    if isinstance(expr, Count):
+        return _translate_count_expression(expr, sa_table, query, connection)
+    raise _UnsupportedTranslation(
+        f"Unsupported expression type {expr.__class__.__name__!r}."
+    )
+
+
+def _translate_bound_value(value, sa_table, query, connection):
+    if hasattr(value, "resolve_expression"):
+        return _translate_expression(value, sa_table, query, connection)
+    if isinstance(value, Value):
+        return value.value
+    return value
+
+
+def _translate_lookup_rhs(rhs, sa_table, query, connection):
     if isinstance(rhs, Value):
         return rhs.value
-    if hasattr(rhs, "as_sql"):
-        raise _UnsupportedTranslation("Expression rhs in lookup is not supported.")
+    if hasattr(rhs, "resolve_expression"):
+        return _translate_expression(rhs, sa_table, query, connection)
     return rhs
 
 
-def _translate_lookup(lookup, sa_table, query):
+def _literal_text_rhs(rhs, lookup_name):
+    if _is_sa_clause_element(rhs):
+        raise _UnsupportedTranslation(
+            f"{lookup_name} lookup with expression rhs is not supported."
+        )
+    if rhs is None:
+        raise _UnsupportedTranslation(f"{lookup_name} lookup rhs cannot be None.")
+    return str(rhs)
+
+
+def _translate_lookup(lookup, sa_table, query, connection):
     if not isinstance(lookup, Lookup):
         raise _UnsupportedTranslation("Where child is not a lookup.")
     column = _column_for_lookup(lookup.lhs, sa_table)
     name = lookup.lookup_name
-    rhs = _value_for_lookup(lookup.rhs)
-    if isinstance(rhs, SAExpression):
-        rhs = _resolve_sa_expression(rhs, query, sa_table)
+    rhs = _translate_lookup_rhs(lookup.rhs, sa_table, query, connection)
 
     if name == "exact":
         return column.is_(None) if rhs is None else column == rhs
     if name == "in":
         if not isinstance(rhs, (list, tuple, set)):
             raise _UnsupportedTranslation("IN lookup rhs must be a sequence.")
-        return column.in_(list(rhs))
+        values = [_translate_bound_value(value, sa_table, query, connection) for value in rhs]
+        return column.in_(list(values))
     if name == "gt":
         return column > rhs
     if name == "gte":
@@ -118,15 +276,49 @@ def _translate_lookup(lookup, sa_table, query):
     if name == "isnull":
         return column.is_(None) if rhs else column.is_not(None)
     if name == "contains":
+        rhs = _literal_text_rhs(rhs, name)
         return column.like(f"%{rhs}%")
+    if name == "icontains":
+        rhs = _literal_text_rhs(rhs, name).lower()
+        return func.lower(column).like(f"%{rhs}%")
     if name == "startswith":
+        rhs = _literal_text_rhs(rhs, name)
         return column.like(f"{rhs}%")
+    if name == "istartswith":
+        rhs = _literal_text_rhs(rhs, name).lower()
+        return func.lower(column).like(f"{rhs}%")
     if name == "endswith":
+        rhs = _literal_text_rhs(rhs, name)
         return column.like(f"%{rhs}")
+    if name == "iendswith":
+        rhs = _literal_text_rhs(rhs, name).lower()
+        return func.lower(column).like(f"%{rhs}")
+    if name == "iexact":
+        rhs = _literal_text_rhs(rhs, name).lower()
+        return func.lower(column) == rhs
+    if name == "range":
+        if not isinstance(rhs, (list, tuple)) or len(rhs) != 2:
+            raise _UnsupportedTranslation("Range lookup rhs must be a 2-item sequence.")
+        start = _translate_bound_value(rhs[0], sa_table, query, connection)
+        end = _translate_bound_value(rhs[1], sa_table, query, connection)
+        return column.between(start, end)
+    if name == "regex":
+        if connection.vendor == "postgresql":
+            return column.op("~")(rhs)
+        if connection.vendor == "sqlite":
+            return column.op("REGEXP")(rhs)
+        raise _UnsupportedTranslation("Regex lookup is unsupported for this backend.")
+    if name == "iregex":
+        if connection.vendor == "postgresql":
+            return column.op("~*")(rhs)
+        if connection.vendor == "sqlite":
+            rhs = _literal_text_rhs(rhs, name)
+            return column.op("REGEXP")(f"(?i){rhs}")
+        raise _UnsupportedTranslation("IRegex lookup is unsupported for this backend.")
     raise _UnsupportedTranslation(f"Lookup {name!r} is not supported.")
 
 
-def _translate_where(node, sa_table, query):
+def _translate_where(node, sa_table, query, connection):
     if node is None:
         return None
     if isinstance(node, WhereNode):
@@ -135,14 +327,14 @@ def _translate_where(node, sa_table, query):
                 f"Connector {node.connector!r} is not supported."
             )
         translated_children = [
-            _translate_where(child, sa_table, query) for child in node.children
+            _translate_where(child, sa_table, query, connection) for child in node.children
         ]
         translated_children = [child for child in translated_children if child is not None]
         if not translated_children:
             return None
         expr = and_(*translated_children) if node.connector == AND else or_(*translated_children)
         return not_(expr) if node.negated else expr
-    return _translate_lookup(node, sa_table, query)
+    return _translate_lookup(node, sa_table, query, connection)
 
 
 def _translate_order_by(query, sa_table):
@@ -169,36 +361,8 @@ def _translate_order_by(query, sa_table):
     return order_by
 
 
-def _translate_select_expression(expr, sa_table, query):
-    if isinstance(expr, SAExpression):
-        return _resolve_sa_expression(expr, query, sa_table)
-    if isinstance(expr, Col):
-        return sa_table.c[expr.target.column]
-    if isinstance(expr, Value):
-        return literal(expr.value)
-    if isinstance(expr, Count):
-        if expr.filter is not None or expr.default is not None or expr.order_by is not None:
-            raise _UnsupportedTranslation("Filtered/default/order_by Count() is not supported.")
-        source_expr = expr.get_source_expressions()[0]
-        if isinstance(source_expr, Star):
-            return func.count()
-        if isinstance(source_expr, Col):
-            target_col = sa_table.c[source_expr.target.column]
-            return func.count(target_col.distinct()) if expr.distinct else func.count(target_col)
-        raise _UnsupportedTranslation("Count() source expression is not supported.")
-    raise _UnsupportedTranslation("Non-column select expression.")
-
-
-def _resolve_field(model, field_name):
-    try:
-        return model._meta.get_field(field_name)
-    except Exception:
-        for field in model._meta.concrete_fields:
-            if field.attname == field_name:
-                return field
-        raise _UnsupportedTranslation(
-            f"Model {model.__qualname__!r} has no field {field_name!r} for SA ref."
-        )
+def _translate_select_expression(expr, sa_table, query, connection):
+    return _translate_expression(expr, sa_table, query, connection)
 
 
 def _replace_sa_field_refs(sa_expr, query, sa_table):
@@ -212,12 +376,7 @@ def _replace_sa_field_refs(sa_expr, query, sa_table):
             raise _UnsupportedTranslation(
                 "Cross-model SA refs require join translation and are not supported yet."
             )
-        field = _resolve_field(model, field_name)
-        if field.column not in sa_table.c:
-            raise _UnsupportedTranslation(
-                f"Resolved SA ref column {field.column!r} not present in query table."
-            )
-        return sa_table.c[field.column]
+        return _resolve_column_for_ref(model, field_name, sa_table)
 
     return visitors.replacement_traverse(sa_expr, {}, replacer)
 
@@ -236,7 +395,7 @@ def _resolve_sa_expression(expr, query, sa_table):
 class SQLCompiler(ExtractedSQLCompiler):
     """
     SQLAlchemy-Core compilation path for simple single-table SELECT queries.
-    Falls back to extracted compiler for unsupported shapes.
+    Hard-fails for unsupported shapes.
     """
 
     def _is_translatable(self):
@@ -282,14 +441,16 @@ class SQLCompiler(ExtractedSQLCompiler):
         sa_table = _model_table(self.query.model)
         select_cols = []
         for expr, _, alias in self.select:
-            col_expr = _translate_select_expression(expr, sa_table, self.query)
+            col_expr = _translate_select_expression(
+                expr, sa_table, self.query, self.connection
+            )
             if alias:
                 col_expr = col_expr.label(alias)
             select_cols.append(col_expr)
 
         stmt = select(*select_cols).select_from(sa_table)
 
-        where_expr = _translate_where(self.where, sa_table, self.query)
+        where_expr = _translate_where(self.where, sa_table, self.query, self.connection)
         if where_expr is not None:
             stmt = stmt.where(where_expr)
 
@@ -356,7 +517,9 @@ class SQLDeleteCompiler(ExtractedSQLDeleteCompiler):
             raise _UnsupportedTranslation("Delete supports only single-table queries.")
         sa_table = _model_table(self.query.model)
         stmt = delete(sa_table)
-        where_expr = _translate_where(self.query.where, sa_table, self.query)
+        where_expr = _translate_where(
+            self.query.where, sa_table, self.query, self.connection
+        )
         if where_expr is not None:
             stmt = stmt.where(where_expr)
         return _compiled_sql_and_params(stmt, self.connection)
@@ -401,17 +564,17 @@ class SQLUpdateCompiler(ExtractedSQLUpdateCompiler):
                     )
 
             val = field.get_db_prep_save(val, connection=self.connection)
-            if isinstance(val, SAExpression):
-                assignments[field.column] = _resolve_sa_expression(
-                    val, self.query, sa_table
+            if hasattr(val, "resolve_expression"):
+                assignments[field.column] = _translate_expression(
+                    val, sa_table, self.query, self.connection
                 )
-                continue
-            if hasattr(val, "as_sql"):
-                raise _UnsupportedTranslation("Expression updates are not supported.")
-            assignments[field.column] = val
+            else:
+                assignments[field.column] = val
 
         stmt = update(sa_table).values(**assignments)
-        where_expr = _translate_where(self.query.where, sa_table, self.query)
+        where_expr = _translate_where(
+            self.query.where, sa_table, self.query, self.connection
+        )
         if where_expr is not None:
             stmt = stmt.where(where_expr)
 
