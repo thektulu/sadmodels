@@ -366,16 +366,6 @@ class FileField(Field):
             # database, so leaving False as-is is not acceptable.
             setattr(instance, self.name, data or "")
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                "max_length": self.max_length,
-                **kwargs,
-            }
-        )
-
-
 class ImageFileDescriptor(FileDescriptor):
     """
     Just like the FileDescriptor, but for ImageFields. The only difference is
@@ -528,10 +518,3 @@ class ImageField(FileField):
         if self.height_field:
             setattr(instance, self.height_field, height)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )

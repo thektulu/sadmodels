@@ -27,7 +27,7 @@ Fork Django ORM code as fast as possible into this repository and evolve it inde
 - Do not build or maintain extraction/sync automation for upstream updates.
 - After fork bootstrap, treat `src/sadmodels/extracted/django` as the only source of truth.
 - Never pause work to keep compatibility with upstream Django changes.
-- Form and widget integration is intentionally out of scope; model field `formfield()` support is disabled.
+- Form and widget integration is intentionally out of scope; model field `formfield()` API is removed.
 
 ## Iteration Loop
 - Copy a large chunk.

@@ -139,17 +139,6 @@ class JSONField(CheckFieldDefaultMixin, Field):
     def value_to_string(self, obj):
         return self.value_from_object(obj)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                "encoder": self.encoder,
-                "decoder": self.decoder,
-                **kwargs,
-            }
-        )
-
-
 @deconstructible(path="django.db.models.JSONNull")
 class JSONNull(expressions.Value):
     """Represent JSON `null` primitive."""

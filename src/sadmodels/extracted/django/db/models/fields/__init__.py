@@ -1096,11 +1096,6 @@ class Field(RegisterLookupMixin):
     def save_form_data(self, instance, data):
         setattr(instance, self.name, data)
 
-    def formfield(self, form_class=None, choices_form_class=None, **kwargs):
-        raise NotImplementedError(
-            "Form/widget integration is intentionally disabled in sadmodels fork."
-        )
-
     def value_from_object(self, obj):
         """Return the value of this field in the given model instance."""
         return getattr(obj, self.attname)
@@ -1142,19 +1137,6 @@ class BooleanField(Field):
         if value is None:
             return None
         return self.to_python(value)
-
-    def formfield(self, **kwargs):
-        if self.choices is not None:
-            include_blank = not (self.has_default() or "initial" in kwargs)
-            defaults = {"choices": self.get_choices(include_blank=include_blank)}
-        else:
-            form_class = None if self.null else None
-            # In HTML checkboxes, 'required' means "must be checked" which is
-            # different from the choices case ("must select some value").
-            # required=False allows unchecked checkboxes.
-            defaults = {"form_class": form_class, "required": False}
-        return super().formfield(**{**defaults, **kwargs})
-
 
 class CharField(Field):
     def __init__(self, *args, db_collation=None, **kwargs):
@@ -1251,17 +1233,6 @@ class CharField(Field):
     def get_prep_value(self, value):
         value = super().get_prep_value(value)
         return self.to_python(value)
-
-    def formfield(self, **kwargs):
-        # Passing max_length to None means that the value's length
-        # will be validated twice. This is considered acceptable since we want
-        # the value in the form field (to pass into widget for example).
-        defaults = {"max_length": self.max_length}
-        # TODO: Handle multiple backends with different feature flags.
-        if self.null and not connection.features.interprets_empty_strings_as_nulls:
-            defaults["empty_value"] = None
-        defaults.update(kwargs)
-        return super().formfield(**defaults)
 
     def deconstruct(self):
         name, path, args, kwargs = super().deconstruct()
@@ -1500,15 +1471,6 @@ class DateField(DateTimeCheckMixin, Field):
         val = self.value_from_object(obj)
         return "" if val is None else val.isoformat()
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class DateTimeField(DateField):
     empty_strings_allowed = False
     default_error_messages = {
@@ -1640,15 +1602,6 @@ class DateTimeField(DateField):
     def value_to_string(self, obj):
         val = self.value_from_object(obj)
         return "" if val is None else val.isoformat()
-
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
 
 class DecimalField(Field):
     empty_strings_allowed = False
@@ -1835,17 +1788,6 @@ class DecimalField(Field):
         value = super().get_prep_value(value)
         return self.to_python(value)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "max_digits": self.max_digits,
-                "decimal_places": self.decimal_places,
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class DurationField(Field):
     """
     Store timedelta objects.
@@ -1898,15 +1840,6 @@ class DurationField(Field):
         val = self.value_from_object(obj)
         return "" if val is None else duration_string(val)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class EmailField(CharField):
     default_validators = [validators.validate_email]
     description = _("Email address")
@@ -1921,17 +1854,6 @@ class EmailField(CharField):
         # We do not exclude max_length if it matches default as we want to
         # change the default in future.
         return name, path, args, kwargs
-
-    def formfield(self, **kwargs):
-        # As with CharField, this will cause email validation to be performed
-        # twice.
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
 
 class FilePathField(Field):
     description = _("File path")
@@ -1992,19 +1914,6 @@ class FilePathField(Field):
             return None
         return str(value)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "path": self.path() if callable(self.path) else self.path,
-                "match": self.match,
-                "recursive": self.recursive,
-                "form_class": None,
-                "allow_files": self.allow_files,
-                "allow_folders": self.allow_folders,
-                **kwargs,
-            }
-        )
-
     def get_internal_type(self):
         return "FilePathField"
 
@@ -2041,15 +1950,6 @@ class FloatField(Field):
                 code="invalid",
                 params={"value": value},
             )
-
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
 
 class IntegerField(Field):
     empty_strings_allowed = False
@@ -2142,31 +2042,12 @@ class IntegerField(Field):
                 params={"value": value},
             )
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class BigIntegerField(IntegerField):
     description = _("Big (8 byte) integer")
     MAX_BIGINT = 9223372036854775807
 
     def get_internal_type(self):
         return "BigIntegerField"
-
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "min_value": -BigIntegerField.MAX_BIGINT - 1,
-                "max_value": BigIntegerField.MAX_BIGINT,
-                **kwargs,
-            }
-        )
-
 
 class SmallIntegerField(IntegerField):
     description = _("Small integer")
@@ -2287,16 +2168,6 @@ class GenericIPAddressField(Field):
                 pass
         return str(value)
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "protocol": self.protocol,
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class NullBooleanField(BooleanField):
     default_error_messages = {
         "invalid": _("“%(value)s” value must be either None, True or False."),
@@ -2358,44 +2229,17 @@ class PositiveBigIntegerField(PositiveIntegerRelDbTypeMixin, BigIntegerField):
     def get_internal_type(self):
         return "PositiveBigIntegerField"
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "min_value": 0,
-                **kwargs,
-            }
-        )
-
-
 class PositiveIntegerField(PositiveIntegerRelDbTypeMixin, IntegerField):
     description = _("Positive integer")
 
     def get_internal_type(self):
         return "PositiveIntegerField"
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "min_value": 0,
-                **kwargs,
-            }
-        )
-
-
 class PositiveSmallIntegerField(PositiveIntegerRelDbTypeMixin, SmallIntegerField):
     description = _("Positive small integer")
 
     def get_internal_type(self):
         return "PositiveSmallIntegerField"
-
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "min_value": 0,
-                **kwargs,
-            }
-        )
-
 
 class SlugField(CharField):
     default_validators = [validators.validate_slug]
@@ -2423,16 +2267,6 @@ class SlugField(CharField):
 
     def get_internal_type(self):
         return "SlugField"
-
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                "allow_unicode": self.allow_unicode,
-                **kwargs,
-            }
-        )
-
 
 class TextField(Field):
     description = _("Text")
@@ -2486,18 +2320,6 @@ class TextField(Field):
     def get_prep_value(self, value):
         value = super().get_prep_value(value)
         return self.to_python(value)
-
-    def formfield(self, **kwargs):
-        # Passing max_length to None means that the value's length
-        # will be validated twice. This is considered acceptable since we want
-        # the value in the form field (to pass into widget for example).
-        return super().formfield(
-            **{
-                "max_length": self.max_length,
-                **({} if self.choices is not None else {"widget": None}),
-                **kwargs,
-            }
-        )
 
     def deconstruct(self):
         name, path, args, kwargs = super().deconstruct()
@@ -2620,15 +2442,6 @@ class TimeField(DateTimeCheckMixin, Field):
         val = self.value_from_object(obj)
         return "" if val is None else val.isoformat()
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class URLField(CharField):
     default_validators = [validators.URLValidator()]
     description = _("URL")
@@ -2642,17 +2455,6 @@ class URLField(CharField):
         if kwargs.get("max_length") == 200:
             del kwargs["max_length"]
         return name, path, args, kwargs
-
-    def formfield(self, **kwargs):
-        # As with CharField, this will cause URL validation to be performed
-        # twice.
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
 
 class BinaryField(Field):
     description = _("Raw binary data")
@@ -2764,15 +2566,6 @@ class UUIDField(Field):
                 )
         return value
 
-    def formfield(self, **kwargs):
-        return super().formfield(
-            **{
-                "form_class": None,
-                **kwargs,
-            }
-        )
-
-
 class AutoFieldMixin:
     db_returning = True
 
@@ -2825,10 +2618,6 @@ class AutoFieldMixin:
             )
         super().contribute_to_class(cls, name, **kwargs)
         cls._meta.auto_field = self
-
-    def formfield(self, **kwargs):
-        return None
-
 
 class AutoFieldMeta(type):
     """

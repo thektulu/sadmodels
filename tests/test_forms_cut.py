@@ -21,6 +21,8 @@ if not apps.ready:
     django.setup(set_prefix=False)
 
 
-def test_formfield_integration_is_disabled():
-    with pytest.raises(NotImplementedError):
-        models.CharField(max_length=10).formfield()
+def test_formfield_api_is_removed():
+    field = models.CharField(max_length=10)
+    assert not hasattr(field, "formfield")
+    with pytest.raises(AttributeError):
+        getattr(field, "formfield")()
