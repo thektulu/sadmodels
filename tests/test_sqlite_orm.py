@@ -1,22 +1,18 @@
 import pytest
 
-import sadmodels.extracted.django as django
-from sadmodels.extracted.django.conf import settings
+from sadmodels import NamespaceConfig, configure
 from sadmodels.extracted.django.db import connection, models
 
 
-if not settings.configured:
-    settings.configure(
-        INSTALLED_NAMESPACES=[],
-        DATABASES={
-            "default": {
-                "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
-                "NAME": ":memory:",
-            }
-        },
-    )
-
-django.setup(set_prefix=False)
+configure(
+    databases={
+        "default": {
+            "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    },
+    namespaces={"sadmodels_tests": NamespaceConfig()},
+)
 
 
 class Author(models.Model):
@@ -33,6 +29,19 @@ class Book(models.Model):
 
     class Meta:
         namespace = "sadmodels_tests"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def runtime():
+    configure(
+        databases={
+            "default": {
+                "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
+                "NAME": ":memory:",
+            }
+        },
+        namespaces={"sadmodels_tests": NamespaceConfig()},
+    )
 
 
 @pytest.fixture(scope="module", autouse=True)

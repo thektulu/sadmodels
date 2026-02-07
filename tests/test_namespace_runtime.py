@@ -4,27 +4,31 @@ import sys
 import pytest
 
 from sadmodels import NamespaceConfig, auto, configure
-from sadmodels.extracted.django.conf import settings
+from sadmodels.extracted.django.db.migrations.loader import MigrationLoader
 from sadmodels.extracted.django.db import models
 
 
-if not settings.configured:
-    settings.configure(
-        INSTALLED_NAMESPACES=[],
-        DATABASES={
+@pytest.fixture(autouse=True)
+def reset_runtime():
+    configure(
+        databases={
             "default": {
                 "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
                 "NAME": ":memory:",
             }
         },
+        namespaces={},
     )
-
-
-@pytest.fixture(autouse=True)
-def reset_runtime():
-    configure(namespaces={})
     yield
-    configure(namespaces={})
+    configure(
+        databases={
+            "default": {
+                "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
+                "NAME": ":memory:",
+            }
+        },
+        namespaces={},
+    )
 
 
 def test_model_namespace_via_class_keyword():
@@ -126,3 +130,37 @@ def test_activate_runs_startup_hooks_in_insertion_order():
     sad.activate()
 
     assert calls == ["first", "second"]
+
+
+def test_configure_rejects_dotted_namespace_name():
+    with pytest.raises(ValueError, match="no dots"):
+        configure(namespaces={"vendor.pkg": NamespaceConfig()})
+
+
+def test_default_migrations_maps_to_namespace_submodule():
+    configure(
+        namespaces={"vendor_pkg": NamespaceConfig()},
+        default_migrations="project_migrations",
+    )
+    module_path, explicit = MigrationLoader.migrations_module("vendor_pkg")
+    assert module_path == "project_migrations.vendor_pkg"
+    assert explicit is True
+
+
+def test_namespace_config_specific_migrations_module_overrides_default_migrations():
+    class VendorConfig(NamespaceConfig):
+        migrations_module = "vendor_pkg_migrations"
+
+    configure(
+        namespaces={"vendor_pkg": VendorConfig()},
+        default_migrations="project_migrations",
+    )
+    module_path, explicit = MigrationLoader.migrations_module("vendor_pkg")
+    assert module_path == "vendor_pkg_migrations"
+    assert explicit is True
+
+
+def test_migrations_module_requires_configured_namespace():
+    configure(namespaces={})
+    with pytest.raises(LookupError, match="Unknown namespace"):
+        MigrationLoader.migrations_module("missing")

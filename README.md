@@ -17,3 +17,25 @@ Purpose:
 uv sync
 uv run python -m sadmodels
 ```
+
+## Runtime Bootstrap
+Use `sadmodels.configure(...)` as the explicit bootstrap entrypoint.
+
+```python
+from sadmodels import NamespaceConfig, configure
+
+sad = configure(
+    databases={
+        "default": {
+            "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    },
+    namespaces={"core": NamespaceConfig()},
+    default_migrations="project_migrations",
+)
+
+sad.activate()
+```
+
+Namespace names are strict identifiers (no dots).

@@ -117,8 +117,9 @@ class RelatedField(FieldCacheMixin, Field):
 
     @cached_property
     def related_model(self):
-        # Can't cache this property until all the models are loaded.
-        namespaces.check_models_ready()
+        # Can't cache this property for string relations until all models are loaded.
+        if isinstance(self.remote_field.model, str):
+            namespaces.check_models_ready()
         return self.remote_field.model
 
     def check(self, **kwargs):

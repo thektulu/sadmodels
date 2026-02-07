@@ -7,6 +7,7 @@ import warnings
 from contextlib import contextmanager
 from hashlib import md5
 
+from sadmodels.runtime import has_configured_namespaces
 from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.db import NotSupportedError
 from sadmodels.extracted.django.utils.dateparse import parse_time
@@ -63,7 +64,11 @@ class CursorWrapper:
             )
         # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not namespaces.ready and not namespaces.stored_namespace_configs:
+        if (
+            not namespaces.ready
+            and not namespaces.stored_namespace_configs
+            and not has_configured_namespaces()
+        ):
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:
@@ -94,7 +99,11 @@ class CursorWrapper:
     def _execute(self, sql, params, *ignored_wrapper_args):
         # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not namespaces.ready and not namespaces.stored_namespace_configs:
+        if (
+            not namespaces.ready
+            and not namespaces.stored_namespace_configs
+            and not has_configured_namespaces()
+        ):
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:
@@ -107,7 +116,11 @@ class CursorWrapper:
     def _executemany(self, sql, param_list, *ignored_wrapper_args):
         # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not namespaces.ready and not namespaces.stored_namespace_configs:
+        if (
+            not namespaces.ready
+            and not namespaces.stored_namespace_configs
+            and not has_configured_namespaces()
+        ):
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:

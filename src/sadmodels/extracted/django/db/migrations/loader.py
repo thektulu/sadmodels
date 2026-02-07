@@ -2,8 +2,12 @@ import pkgutil
 import sys
 from importlib import import_module, reload
 
-from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import (
+    get_configured_namespace_config,
+    get_default_migrations,
+    get_runtime,
+    has_configured_namespaces,
+)
 from sadmodels.extracted.django.core.management import CommandError
 from sadmodels.extracted.django.db.migrations.graph import MigrationGraph
 from sadmodels.extracted.django.db.migrations.recorder import MigrationRecorder
@@ -62,25 +66,36 @@ class MigrationLoader:
     def migrations_module(cls, namespace):
         """
         Return the path to the migrations module for the specified namespace
-        and a boolean indicating if the module is specified in
-        settings.MIGRATION_MODULE.
+        using only sadmodels runtime configuration.
         """
-        if namespace in settings.MIGRATION_MODULES:
-            return settings.MIGRATION_MODULES[namespace], True
-        else:
-            namespace_package_name = namespaces.get_namespace_config(namespace).name
-            return "%s.%s" % (namespace_package_name, MIGRATIONS_MODULE_NAME), False
+        runtime_namespace_config = get_configured_namespace_config(namespace)
+        if runtime_namespace_config is None:
+            raise LookupError(
+                f"Unknown namespace '{namespace}'. Configure it via sadmodels.configure(...)."
+            )
+        if runtime_namespace_config.migrations_module:
+            return runtime_namespace_config.migrations_module, True
+        default_migrations = get_default_migrations()
+        if default_migrations:
+            return f"{default_migrations}.{namespace}", True
+        return None, True
 
     def load_disk(self):
-        """Load the migrations from all INSTALLED_NAMESPACES from disk."""
+        """Load migrations from all namespaces configured via sadmodels.configure(...)."""
         self.disk_migrations = {}
         self.unmigrated_namespaces = set()
         self.migrated_namespaces = set()
-        for namespace_config in namespaces.get_namespace_configs():
+        if not has_configured_namespaces():
+            raise RuntimeError(
+                "sadmodels.configure(...) must be called before loading migrations."
+            )
+        configured_namespaces = list(get_runtime().namespace_configs)
+
+        for namespace in configured_namespaces:
             # Get the migrations module directory
-            module_name, explicit = self.migrations_module(namespace_config.label)
+            module_name, explicit = self.migrations_module(namespace)
             if module_name is None:
-                self.unmigrated_namespaces.add(namespace_config.label)
+                self.unmigrated_namespaces.add(namespace)
                 continue
             was_loaded = module_name in sys.modules
             try:
@@ -89,13 +104,13 @@ class MigrationLoader:
                 if (explicit and self.ignore_no_migrations) or (
                     not explicit and MIGRATIONS_MODULE_NAME in e.name.split(".")
                 ):
-                    self.unmigrated_namespaces.add(namespace_config.label)
+                    self.unmigrated_namespaces.add(namespace)
                     continue
                 raise
             else:
                 # Module is not a package (e.g. migrations.py).
                 if not hasattr(module, "__path__"):
-                    self.unmigrated_namespaces.add(namespace_config.label)
+                    self.unmigrated_namespaces.add(namespace)
                     continue
                 # Empty directories are namespaces. Namespace packages have no
                 # __file__ and don't use a list for __path__. See
@@ -103,12 +118,12 @@ class MigrationLoader:
                 if getattr(module, "__file__", None) is None and not isinstance(
                     module.__path__, list
                 ):
-                    self.unmigrated_namespaces.add(namespace_config.label)
+                    self.unmigrated_namespaces.add(namespace)
                     continue
                 # Force a reload if it's already loaded (tests need this)
                 if was_loaded:
                     reload(module)
-            self.migrated_namespaces.add(namespace_config.label)
+            self.migrated_namespaces.add(namespace)
             migration_names = [
                 name
                 for _, name, is_pkg in pkgutil.iter_modules(module.__path__)
@@ -130,12 +145,12 @@ class MigrationLoader:
                 if not hasattr(migration_module, "Migration"):
                     raise BadMigrationError(
                         "Migration %s in namespace %s has no Migration class"
-                        % (migration_name, namespace_config.label)
+                        % (migration_name, namespace)
                     )
-                self.disk_migrations[namespace_config.label, migration_name] = (
+                self.disk_migrations[namespace, migration_name] = (
                     migration_module.Migration(
                         migration_name,
-                        namespace_config.label,
+                        namespace,
                     )
                 )
 

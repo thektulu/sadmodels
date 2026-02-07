@@ -824,7 +824,16 @@ class Options:
         """
         related_objects_graph = defaultdict(list)
 
-        all_models = self.namespaces.get_models(include_auto_created=True)
+        if self.namespaces.models_ready:
+            all_models = self.namespaces.get_models(include_auto_created=True)
+        else:
+            # In setup-free mode, models can be registered without populating
+            # the global namespace registry.
+            all_models = [
+                model
+                for namespace_models in self.namespaces.all_models.values()
+                for model in namespace_models.values()
+            ]
         for model in all_models:
             opts = model._meta
             # Abstract model's fields are copied to child models, hence we will

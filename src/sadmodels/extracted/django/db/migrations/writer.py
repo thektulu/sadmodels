@@ -3,7 +3,6 @@ import re
 from importlib import import_module
 
 from sadmodels.extracted.django import get_version
-from sadmodels.extracted.django.namespaces import namespaces
 
 # SettingsReference imported for backwards compatibility in Django 2.2.
 from sadmodels.extracted.django.conf import SettingsReference  # NOQA
@@ -223,9 +222,8 @@ class MigrationWriter:
 
         if migrations_package_name is None:
             raise ValueError(
-                "Django can't create migrations for namespace '%s' because "
-                "migrations have been disabled via the MIGRATION_MODULES "
-                "setting." % self.migration.namespace
+                "Can't create migrations for namespace '%s' because no "
+                "migrations module was configured for it." % self.migration.namespace
             )
 
         # See if we can import the migrations module directly
@@ -239,18 +237,8 @@ class MigrationWriter:
             except ValueError:
                 pass
 
-        # Alright, see if it's a direct submodule of the namespace
-        namespace_config = namespaces.get_namespace_config(self.migration.namespace)
-        (
-            maybe_namespace_name,
-            _,
-            migrations_package_basename,
-        ) = migrations_package_name.rpartition(".")
-        if namespace_config.name == maybe_namespace_name:
-            return os.path.join(namespace_config.path, migrations_package_basename)
-
-        # In case of using MIGRATION_MODULES setting and the custom package
-        # doesn't exist, create one, starting from an existing package
+        # If the target package doesn't exist yet, create it from the nearest
+        # existing importable package root.
         existing_dirs, missing_dirs = migrations_package_name.split("."), []
         while existing_dirs:
             missing_dirs.insert(0, existing_dirs.pop(-1))

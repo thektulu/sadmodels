@@ -1,24 +1,20 @@
 import pytest
 
-import sadmodels.extracted.django as django
-from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
+from sadmodels import configure
 from sadmodels.extracted.django.db import models
 
 
-if not settings.configured:
-    settings.configure(
-        INSTALLED_NAMESPACES=[],
-        DATABASES={
+@pytest.fixture(autouse=True)
+def runtime():
+    configure(
+        databases={
             "default": {
                 "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
                 "NAME": ":memory:",
             }
         },
+        namespaces={},
     )
-
-if not namespaces.ready:
-    django.setup(set_prefix=False)
 
 
 def test_formfield_api_is_removed():

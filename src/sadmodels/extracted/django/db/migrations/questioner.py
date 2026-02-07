@@ -3,7 +3,6 @@ import importlib
 import os
 import sys
 
-from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.core.management.base import OutputWrapper
 from sadmodels.extracted.django.db.models import NOT_PROVIDED
 from sadmodels.extracted.django.utils import timezone
@@ -33,13 +32,9 @@ class MigrationQuestioner:
         # without any Python files in it, apart from __init__.py.
         # Namespaces from the new namespace template will have these; the Python
         # file check will ensure we skip South ones.
-        try:
-            namespace_config = namespaces.get_namespace_config(namespace)
-        except LookupError:  # It's a fake namespace.
-            return self.defaults.get("ask_initial", False)
-        migrations_import_path, _ = MigrationLoader.migrations_module(namespace_config.label)
+        migrations_import_path, _ = MigrationLoader.migrations_module(namespace)
         if migrations_import_path is None:
-            # It's an application with migrations disabled.
+            # It's a namespace with migrations disabled.
             return self.defaults.get("ask_initial", False)
         try:
             migrations_module = importlib.import_module(migrations_import_path)

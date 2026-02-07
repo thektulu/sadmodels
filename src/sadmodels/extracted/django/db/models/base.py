@@ -12,6 +12,7 @@ from sadmodels.runtime import (
     get_configured_namespace_config,
     get_module_declared_namespace,
     has_configured_namespaces,
+    validate_namespace_name,
 )
 from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
@@ -156,6 +157,12 @@ class ModelBase(type):
                     raise TypeError(
                         f"Namespace declared via {source} on {module}.{name} must be a non-empty string."
                     )
+                try:
+                    validate_namespace_name(declared)
+                except (TypeError, ValueError) as exc:
+                    raise TypeError(
+                        f"Namespace declared via {source} on {module}.{name} is invalid: {declared!r}."
+                    ) from exc
                 normalized_values.append((source, declared))
             distinct = {value for _, value in normalized_values}
             if len(distinct) > 1:
