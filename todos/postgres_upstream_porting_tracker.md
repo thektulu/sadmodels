@@ -66,6 +66,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_subquery_exists_ported.py` (`test_exist_single_field_output_field`, `test_subquery`, `test_subquery_eq`, `test_in_subquery` excerpts)
   - `tests/compiler_ported/test_expressions_numeric_ported.py` (`ExpressionsNumericTests` excerpts: `test_fill_with_value_from_same_object`, `test_increment_value`, `test_filter_not_equals_other_field`, `test_complex_expressions`, `test_decimal_expression`)
   - `tests/compiler_ported/test_expressions_negated_ported.py` (`NegatedExpressionTests` excerpts: `test_invert`, `test_filter`, `test_values`)
+  - `tests/compiler_ported/test_expressions_orderby_expressionwrapper_ported.py` (`ExpressionWrapperTests` + `OrderByTests` excerpts: `test_empty_group_by`, `test_non_empty_group_by`, `test_equal`, `test_hash`, `test_nulls_false`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
