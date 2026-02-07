@@ -75,12 +75,12 @@ from sadmodels.extracted.django.db.models.sql.compiler import (
 from sadmodels.extracted.django.db.models.sql.datastructures import Join
 from sadmodels.extracted.django.db.models.sql.where import AND, OR, WhereNode
 from sadmodels.sa import SAExpression, SAD_FIELD_REF_ANNOTATION
-
-
-class _UnsupportedTranslation(NotImplementedError):
-    def __init__(self, reason: str):
-        self.reason = reason
-        super().__init__(f"SQLAlchemy compiler hard-cut: {reason}")
+from .errors import (
+    UnsupportedTranslation as _UnsupportedTranslation,
+    unsupported_backend_capability as _unsupported_backend_capability,
+    unsupported_expression as _unsupported_expression,
+    unsupported_query_shape as _unsupported_query_shape,
+)
 
 
 def _dialect_for(connection):
@@ -88,7 +88,7 @@ def _dialect_for(connection):
         return sa_sqlite.dialect(paramstyle="qmark")
     if connection.vendor == "postgresql":
         return sa_postgresql.dialect(paramstyle="pyformat")
-    raise _UnsupportedTranslation(f"Unsupported vendor {connection.vendor!r}.")
+    raise _unsupported_backend_capability(f"Unsupported vendor {connection.vendor!r}.")
 
 
 def _compiled_sql_and_params(stmt, connection):
@@ -163,7 +163,7 @@ def _build_from_clause(query, select, where, having, group_by):
         alias for alias in query.alias_map if query.alias_refcount.get(alias, 0) > 0
     ]
     if not used_aliases:
-        raise _UnsupportedTranslation("Query has no active table aliases.")
+        raise _unsupported_query_shape("Query has no active table aliases.")
 
     base_alias = _base_alias(query)
     alias_columns = defaultdict(set)
@@ -198,7 +198,7 @@ def _build_from_clause(query, select, where, having, group_by):
         )
 
     if base_alias not in alias_tables:
-        raise _UnsupportedTranslation("Base alias is missing from alias table mapping.")
+        raise _unsupported_query_shape("Base alias is missing from alias table mapping.")
     from_clause = alias_tables[base_alias]
 
     for alias in used_aliases:
@@ -206,27 +206,27 @@ def _build_from_clause(query, select, where, having, group_by):
             continue
         clause = query.alias_map[alias]
         if not isinstance(clause, Join):
-            raise _UnsupportedTranslation(
+            raise _unsupported_query_shape(
                 f"Alias {alias!r} uses unsupported from-clause type {type(clause).__name__!r}."
             )
         if clause.parent_alias not in alias_tables:
-            raise _UnsupportedTranslation(
+            raise _unsupported_query_shape(
                 f"Join parent alias {clause.parent_alias!r} was not resolved."
             )
         if clause.filtered_relation is not None:
-            raise _UnsupportedTranslation("Filtered relation joins are not supported.")
+            raise _unsupported_query_shape("Filtered relation joins are not supported.")
         extra_cond = clause.join_field.get_extra_restriction(
             clause.table_alias, clause.parent_alias
         )
         if extra_cond is not None:
-            raise _UnsupportedTranslation("Join extra restrictions are not supported.")
+            raise _unsupported_query_shape("Join extra restrictions are not supported.")
 
         on_conditions = [
             alias_tables[clause.parent_alias].c[lhs] == alias_tables[alias].c[rhs]
             for lhs, rhs in clause.join_cols
         ]
         if not on_conditions:
-            raise _UnsupportedTranslation("Join has no ON conditions.")
+            raise _unsupported_query_shape("Join has no ON conditions.")
         on_expr = and_(*on_conditions)
 
         if clause.join_type == INNER:
@@ -234,7 +234,7 @@ def _build_from_clause(query, select, where, having, group_by):
         elif clause.join_type == LOUTER:
             from_clause = from_clause.outerjoin(alias_tables[alias], on_expr)
         else:
-            raise _UnsupportedTranslation(
+            raise _unsupported_query_shape(
                 f"Unsupported join type {clause.join_type!r} on alias {alias!r}."
             )
 
@@ -243,17 +243,17 @@ def _build_from_clause(query, select, where, having, group_by):
 
 def _column_for_lookup(lhs, alias_tables, base_alias, outer_alias_tables=None):
     if not isinstance(lhs, Col):
-        raise _UnsupportedTranslation("Lookup lhs is not a concrete column.")
+        raise _unsupported_expression("Lookup lhs is not a concrete column.")
     alias = lhs.alias or base_alias
     if alias in alias_tables:
         table_expr = alias_tables[alias]
     elif outer_alias_tables and alias in outer_alias_tables:
         table_expr = outer_alias_tables[alias]
     else:
-        raise _UnsupportedTranslation(f"Unknown table alias {alias!r}.")
+        raise _unsupported_query_shape(f"Unknown table alias {alias!r}.")
     column_name = lhs.target.column
     if column_name not in table_expr.c:
-        raise _UnsupportedTranslation(
+        raise _unsupported_query_shape(
             f"Unknown column {column_name!r} on alias {alias!r}."
         )
     return table_expr.c[column_name]
@@ -285,7 +285,7 @@ def _lookup_lhs_expression(
             connection,
             outer_alias_tables=outer_alias_tables,
         )
-    raise _UnsupportedTranslation(
+    raise _unsupported_expression(
         f"Lookup lhs type {lhs.__class__.__name__!r} is not supported."
     )
 

@@ -477,6 +477,33 @@ def test_rawsql_is_forbidden_in_sqlalchemy_compiler():
         list(SAItem.objects.annotate(raw=RawSQL("1", ())).values_list("raw", flat=True))
 
 
+def test_error_taxonomy_categories():
+    SAItem.objects.create(name="a", quantity=1)
+    with pytest.raises(
+        NotImplementedError,
+        match=r"\[unsupported expression type\].*RawSQL is forbidden",
+    ):
+        list(SAItem.objects.annotate(raw=RawSQL("1", ())).values_list("raw", flat=True))
+
+    author = SAAuthor.objects.create(name="Alice")
+    SABook.objects.create(title="B1", author=author)
+    with pytest.raises(
+        NotImplementedError,
+        match=r"\[unsupported query shape\].*non-select_related selects are supported",
+    ):
+        list(SABook.objects.select_related("author"))
+
+    with pytest.raises(
+        NotImplementedError,
+        match=r"\[unsupported backend capability\].*StdDev aggregate is not supported",
+    ):
+        list(
+            SAItem.objects.values("name")
+            .annotate(std=models.StdDev("quantity"))
+            .values_list("std", flat=True)
+        )
+
+
 def test_subquery_exists_outerref_and_in_lookup():
     alpha = SAItem.objects.create(name="alpha", quantity=1)
     beta = SAItem.objects.create(name="beta", quantity=10)
