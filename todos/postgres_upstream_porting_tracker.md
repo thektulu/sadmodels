@@ -61,6 +61,7 @@ Porting rule:
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
   - `tests/compiler_ported/test_expressions_repr_ported.py` (`ReprTests` excerpt)
+  - `tests/compiler_ported/test_expressions_basic_functions_ported.py` (`BasicExpressionsTests` function-expression excerpts: `test_new_object_save`, `test_new_object_create`, `test_object_update_unsaved_objects`, `test_slicing_of_f_expression_with_annotated_expression` + local positive checks for `Upper`, `Coalesce`, `Cast`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
@@ -89,3 +90,4 @@ Porting rule:
 - `expressions/tests.py` delta:
   - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
   - SQLite SQLAlchemy write path currently doesn't adapt `Value(datetime.time(...))` / `Value(UUID(...))` bindings in `UPDATE`.
+  - `Concat` translation remains hard-cut in SQLAlchemy compiler path (`Unsupported Func 'ConcatPair'`).
