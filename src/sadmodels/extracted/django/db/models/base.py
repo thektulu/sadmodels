@@ -8,6 +8,11 @@ from itertools import chain
 from asgiref.sync import sync_to_async
 
 import sadmodels.extracted.django as django
+from sadmodels.runtime import (
+    get_configured_namespace_config,
+    get_module_declared_namespace,
+    has_configured_namespaces,
+)
 from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core import checks
@@ -97,6 +102,12 @@ class ModelBase(type):
 
     def __new__(cls, name, bases, attrs, **kwargs):
         super_new = super().__new__
+        explicit_namespace = kwargs.pop("namespace", None)
+        if kwargs:
+            unknown = ", ".join(sorted(kwargs))
+            raise TypeError(
+                f"Model class {name} got unsupported class keyword argument(s): {unknown}."
+            )
 
         # Also ensure initialization is only performed for subclasses of Model
         # (excluding Model class itself).
@@ -120,28 +131,66 @@ class ModelBase(type):
                 contributable_attrs[obj_name] = obj
             else:
                 new_attrs[obj_name] = obj
-        new_class = super_new(cls, name, bases, new_attrs, **kwargs)
+        new_class = super_new(cls, name, bases, new_attrs)
 
         abstract = getattr(attr_meta, "abstract", False)
         meta = attr_meta or getattr(new_class, "Meta", None)
         base_meta = getattr(new_class, "_meta", None)
 
         namespace = None
+        declarations = []
 
-        # Look for an application configuration to attach the model to.
-        namespace_config = namespaces.get_containing_namespace_config(module)
+        if explicit_namespace is not None:
+            declarations.append(("class keyword", explicit_namespace))
+        meta_namespace = getattr(meta, "namespace", None)
+        if meta_namespace is not None:
+            declarations.append(("Meta.namespace", meta_namespace))
+        module_namespace = get_module_declared_namespace(module)
+        if module_namespace is not None:
+            declarations.append(("module __sadnamespace__", module_namespace))
 
-        if getattr(meta, "namespace", None) is None:
-            if namespace_config is None:
-                if not abstract:
-                    raise RuntimeError(
-                        "Model class %s.%s doesn't declare an explicit "
-                        "namespace and isn't in an application in "
-                        "INSTALLED_NAMESPACES." % (module, name)
+        if declarations:
+            normalized_values = []
+            for source, declared in declarations:
+                if not isinstance(declared, str) or not declared:
+                    raise TypeError(
+                        f"Namespace declared via {source} on {module}.{name} must be a non-empty string."
                     )
+                normalized_values.append((source, declared))
+            distinct = {value for _, value in normalized_values}
+            if len(distinct) > 1:
+                details = ", ".join(
+                    f"{source}={value!r}" for source, value in normalized_values
+                )
+                raise TypeError(
+                    f"Conflicting namespace declarations for {module}.{name}: {details}."
+                )
+            namespace = normalized_values[0][1]
 
-            else:
+        if namespace is None:
+            # Legacy fallback for copied Django internals that still expect
+            # namespace discovery from the registry.
+            try:
+                namespace_config = namespaces.get_containing_namespace_config(module)
+            except Exception:
+                namespace_config = None
+            if namespace_config is not None:
                 namespace = namespace_config.label
+
+        if namespace is None and not abstract:
+            raise RuntimeError(
+                "Model class %s.%s must define a namespace via class keyword "
+                "'namespace=', Meta.namespace, or module-level __sadnamespace__."
+                % (module, name)
+            )
+
+        if namespace is not None and has_configured_namespaces():
+            if get_configured_namespace_config(namespace) is None:
+                raise RuntimeError(
+                    "Model class %s.%s resolved namespace '%s' but it is not "
+                    "configured. Call sadmodels.configure(namespaces=...) first."
+                    % (module, name, namespace)
+                )
 
         new_class.add_to_class("_meta", Options(meta, namespace))
         if not abstract:

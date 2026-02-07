@@ -1,8 +1,5 @@
-from sadmodels import hello
-
-
 def main() -> None:
-    print(hello())
+    print("sadmodels runtime")
 
 
 if __name__ == "__main__":

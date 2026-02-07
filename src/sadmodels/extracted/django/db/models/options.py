@@ -2,6 +2,7 @@ import bisect
 import copy
 from collections import defaultdict
 
+from sadmodels.runtime import get_configured_namespace_config
 from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
@@ -179,6 +180,9 @@ class Options:
 
     @property
     def namespace_config(self):
+        runtime_config = get_configured_namespace_config(self.namespace)
+        if runtime_config is not None:
+            return runtime_config
         # Don't go through get_namespace_config to avoid triggering imports.
         return self.namespaces.namespace_configs.get(self.namespace)
 
