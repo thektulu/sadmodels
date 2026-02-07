@@ -15,6 +15,7 @@ pytestmark = pytest.mark.postgres
 POSTGRES_URI_ENV = "SADMODELS_TEST_POSTGRES_URI"
 POSTGRES_URI = os.getenv(POSTGRES_URI_ENV, "").strip()
 _PG_MODEL = None
+_PG_REL_MODELS = None
 
 
 def _ensure_postgres_ready() -> None:
@@ -68,6 +69,51 @@ def _get_pg_model():
     return _PG_MODEL
 
 
+def _get_pg_rel_models():
+    global _PG_REL_MODELS
+    if _PG_REL_MODELS is not None:
+        return _PG_REL_MODELS
+
+    class PGAuthor(models.Model):
+        name = models.CharField(max_length=80)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    class PGAuthorProfile(models.Model):
+        author = models.OneToOneField(
+            PGAuthor, on_delete=models.CASCADE, related_name="profile"
+        )
+        city = models.CharField(max_length=80)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    class PGTag(models.Model):
+        name = models.CharField(max_length=80)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    class PGBook(models.Model):
+        title = models.CharField(max_length=120)
+        author = models.ForeignKey(PGAuthor, on_delete=models.CASCADE, related_name="books")
+        tags = models.ManyToManyField(PGTag, through="PGBookTag", related_name="books")
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    class PGBookTag(models.Model):
+        book = models.ForeignKey(PGBook, on_delete=models.CASCADE)
+        tag = models.ForeignKey(PGTag, on_delete=models.CASCADE)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    _PG_REL_MODELS = (PGAuthor, PGAuthorProfile, PGTag, PGBook, PGBookTag)
+    return _PG_REL_MODELS
+
+
 @pytest.fixture(scope="module", autouse=True)
 def runtime():
     _configure_runtime()
@@ -76,16 +122,30 @@ def runtime():
 @pytest.fixture(scope="module", autouse=True)
 def schema(runtime):
     model_cls = _get_pg_model()
+    rel_models = _get_pg_rel_models()
     with connection.schema_editor() as schema_editor:
         schema_editor.create_model(model_cls)
+        for model in rel_models:
+            schema_editor.create_model(model)
     yield
     with connection.schema_editor() as schema_editor:
+        for model in reversed(rel_models):
+            schema_editor.delete_model(model)
         schema_editor.delete_model(model_cls)
 
 
 @pytest.fixture(autouse=True)
 def clean_table(runtime):
-    _get_pg_model().objects.all().delete()
+    pg_item = _get_pg_model()
+    pg_author, pg_profile, pg_tag, pg_book, pg_booktag = _get_pg_rel_models()
+    qn = connection.ops.quote_name
+    with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {qn(pg_booktag._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_book._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_tag._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_profile._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_author._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_item._meta.db_table)}")
 
 
 def test_sqlalchemy_postgres_backend_crud_roundtrip():
@@ -353,3 +413,46 @@ def test_sqlalchemy_postgres_having_filters_and_mixed_where_having():
         .order_by("name")
     )
     assert mixed == [{"name": "a", "total": 3}]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_joins_fk_o2o_reverse_fk_and_m2m():
+    pg_author, pg_profile, pg_tag, pg_book, pg_booktag = _get_pg_rel_models()
+    alice = pg_author.objects.create(name="Alice")
+    bob = pg_author.objects.create(name="Bob")
+    pg_profile.objects.create(author=alice, city="Warsaw")
+    pg_profile.objects.create(author=bob, city="Berlin")
+
+    b1 = pg_book.objects.create(title="B1", author=alice)
+    b2 = pg_book.objects.create(title="B2", author=bob)
+    orm = pg_tag.objects.create(name="orm")
+    py = pg_tag.objects.create(name="python")
+    pg_booktag.objects.create(book=b1, tag=orm)
+    pg_booktag.objects.create(book=b1, tag=py)
+    pg_booktag.objects.create(book=b2, tag=orm)
+
+    assert list(
+        pg_book.objects.filter(author__name="Alice")
+        .order_by("title")
+        .values_list("title", flat=True)
+    ) == ["B1"]
+    assert list(
+        pg_author.objects.filter(books__title="B2")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["Bob"]
+    assert list(
+        pg_author.objects.filter(profile__city="Warsaw")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["Alice"]
+    assert list(
+        pg_book.objects.filter(tags__name="orm")
+        .order_by("title")
+        .values_list("title", flat=True)
+    ) == ["B1", "B2"]
+    assert list(
+        pg_tag.objects.filter(books__title="B1")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["orm", "python"]

@@ -37,6 +37,47 @@ class SAItemLog(models.Model):
         namespace = "sadmodels_sqlalchemy_tests"
 
 
+class SAAuthor(models.Model):
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
+class SAAuthorProfile(models.Model):
+    author = models.OneToOneField(
+        SAAuthor, on_delete=models.CASCADE, related_name="profile"
+    )
+    city = models.CharField(max_length=80)
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
+class SATag(models.Model):
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
+class SABook(models.Model):
+    title = models.CharField(max_length=120)
+    author = models.ForeignKey(SAAuthor, on_delete=models.CASCADE, related_name="books")
+    tags = models.ManyToManyField(SATag, through="SABookTag", related_name="books")
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
+class SABookTag(models.Model):
+    book = models.ForeignKey(SABook, on_delete=models.CASCADE)
+    tag = models.ForeignKey(SATag, on_delete=models.CASCADE)
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
 @pytest.fixture(scope="module", autouse=True)
 def runtime():
     _configure_runtime()
@@ -47,8 +88,18 @@ def schema():
     with connection.schema_editor() as schema_editor:
         schema_editor.create_model(SAItem)
         schema_editor.create_model(SAItemLog)
+        schema_editor.create_model(SAAuthor)
+        schema_editor.create_model(SAAuthorProfile)
+        schema_editor.create_model(SATag)
+        schema_editor.create_model(SABook)
+        schema_editor.create_model(SABookTag)
     yield
     with connection.schema_editor() as schema_editor:
+        schema_editor.delete_model(SABookTag)
+        schema_editor.delete_model(SABook)
+        schema_editor.delete_model(SATag)
+        schema_editor.delete_model(SAAuthorProfile)
+        schema_editor.delete_model(SAAuthor)
         schema_editor.delete_model(SAItemLog)
         schema_editor.delete_model(SAItem)
 
@@ -57,6 +108,11 @@ def schema():
 def clean_table():
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {qn(SABookTag._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(SABook._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(SATag._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(SAAuthorProfile._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(SAAuthor._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SAItemLog._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SAItem._meta.db_table)}")
 
@@ -106,12 +162,45 @@ def test_sa_cross_model_ref_hard_fails():
         SAItem.objects.update(name=SA(func.lower(SAItemLog.sa.tag)))
 
 
-def test_sqlalchemy_compiler_hard_fails_on_join_shape():
-    alpha = SAItem.objects.create(name="alpha", quantity=1)
-    SAItemLog.objects.create(item=alpha, tag="x")
+def test_sqlalchemy_compiler_joins_fk_o2o_reverse_fk_and_m2m():
+    alice = SAAuthor.objects.create(name="Alice")
+    bob = SAAuthor.objects.create(name="Bob")
+    SAAuthorProfile.objects.create(author=alice, city="Warsaw")
+    SAAuthorProfile.objects.create(author=bob, city="Berlin")
 
-    with pytest.raises(NotImplementedError, match="hard-cut"):
-        list(SAItemLog.objects.filter(item__name="alpha").values_list("tag", flat=True))
+    b1 = SABook.objects.create(title="B1", author=alice)
+    b2 = SABook.objects.create(title="B2", author=bob)
+    orm = SATag.objects.create(name="orm")
+    py = SATag.objects.create(name="python")
+    SABookTag.objects.create(book=b1, tag=orm)
+    SABookTag.objects.create(book=b1, tag=py)
+    SABookTag.objects.create(book=b2, tag=orm)
+
+    assert list(
+        SABook.objects.filter(author__name="Alice")
+        .order_by("title")
+        .values_list("title", flat=True)
+    ) == ["B1"]
+    assert list(
+        SAAuthor.objects.filter(books__title="B2")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["Bob"]
+    assert list(
+        SAAuthor.objects.filter(profile__city="Warsaw")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["Alice"]
+    assert list(
+        SABook.objects.filter(tags__name="orm")
+        .order_by("title")
+        .values_list("title", flat=True)
+    ) == ["B1", "B2"]
+    assert list(
+        SATag.objects.filter(books__title="B1")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["orm", "python"]
 
 
 def test_lookup_extensions_and_exclude_paths():

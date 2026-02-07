@@ -150,7 +150,7 @@ Expand the `sadmodels.db.backends.sqlalchemy.compiler` translation surface in co
 - [x] Stage 1 complete (A1, B1, E1)
 - [x] Stage 2 complete (B2, C1)
 - [x] Stage 3 complete (C2, C3)
-- [ ] Stage 4 complete (D1)
+- [x] Stage 4 complete (D1)
 - [ ] Stage 5 complete (D2, D3)
 - [ ] Stage 6 complete (E2, E3)
 - [ ] Stage 7 complete (F1, F2, F3)
