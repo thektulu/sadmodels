@@ -9,7 +9,9 @@ from sqlalchemy import (
     cast as sa_cast,
     column,
     delete,
+    except_ as sa_except,
     func,
+    intersect as sa_intersect,
     insert,
     literal,
     literal_column,
@@ -18,6 +20,8 @@ from sqlalchemy import (
     select,
     table,
     types as sa_types,
+    union as sa_union,
+    union_all as sa_union_all,
     update,
 )
 from sqlalchemy.dialects import postgresql as sa_postgresql
@@ -41,17 +45,22 @@ from sadmodels.extracted.django.db.models.expressions import (
     Col,
     Combinable,
     CombinedExpression,
+    Exists,
     ExpressionWrapper,
     F,
     Func,
+    OuterRef,
     RawSQL,
+    ResolvedOuterRef,
     Star,
+    Subquery,
     Value,
     When,
 )
 from sadmodels.extracted.django.db.models.lookups import Lookup
 from sadmodels.extracted.django.db.models.sql.constants import INNER, LOUTER
 from sadmodels.extracted.django.db.models.functions import Cast, Coalesce, Length, Lower, Upper
+from sadmodels.extracted.django.db.models.sql.query import Query
 from sadmodels.extracted.django.db.models.sql.compiler import (
     SQLAggregateCompiler,
     SQLCompiler as ExtractedSQLCompiler,
@@ -228,13 +237,16 @@ def _build_from_clause(query, select, where, having, group_by):
     return from_clause, alias_tables, base_alias
 
 
-def _column_for_lookup(lhs, alias_tables, base_alias):
+def _column_for_lookup(lhs, alias_tables, base_alias, outer_alias_tables=None):
     if not isinstance(lhs, Col):
         raise _UnsupportedTranslation("Lookup lhs is not a concrete column.")
     alias = lhs.alias or base_alias
-    if alias not in alias_tables:
+    if alias in alias_tables:
+        table_expr = alias_tables[alias]
+    elif outer_alias_tables and alias in outer_alias_tables:
+        table_expr = outer_alias_tables[alias]
+    else:
         raise _UnsupportedTranslation(f"Unknown table alias {alias!r}.")
-    table_expr = alias_tables[alias]
     column_name = lhs.target.column
     if column_name not in table_expr.c:
         raise _UnsupportedTranslation(
@@ -243,12 +255,31 @@ def _column_for_lookup(lhs, alias_tables, base_alias):
     return table_expr.c[column_name]
 
 
-def _lookup_lhs_expression(lhs, alias_tables, base_alias, query, connection):
+def _lookup_lhs_expression(
+    lhs, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    if isinstance(lhs, Query):
+        return _translate_subquery_expression(
+            lhs,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+            scalar=True,
+        )
     if isinstance(lhs, Col):
-        return _column_for_lookup(lhs, alias_tables, base_alias)
+        return _column_for_lookup(
+            lhs, alias_tables, base_alias, outer_alias_tables=outer_alias_tables
+        )
     if hasattr(lhs, "resolve_expression"):
         return _translate_expression(
-            lhs, alias_tables, base_alias, query, connection
+            lhs,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     raise _UnsupportedTranslation(
         f"Lookup lhs type {lhs.__class__.__name__!r} is not supported."
@@ -289,7 +320,9 @@ def _resolve_column_for_ref(model, field_name, alias_tables, base_alias):
     return base_table.c[field.column]
 
 
-def _translate_count_expression(expr, alias_tables, base_alias, query, connection):
+def _translate_count_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if expr.default is not None or expr.order_by is not None:
         raise _UnsupportedTranslation("Count() default/order_by is not supported.")
     source_expr = expr.source_expressions[0]
@@ -300,11 +333,21 @@ def _translate_count_expression(expr, alias_tables, base_alias, query, connectio
             raise _UnsupportedTranslation("COUNT(*) with filter is not supported.")
         return func.count()
     target_expr = _translate_expression(
-        source_expr, alias_tables, base_alias, query, connection
+        source_expr,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
     )
     if expr.filter is not None:
         condition = _translate_when_condition(
-            expr.filter.condition, alias_tables, base_alias, query, connection
+            expr.filter.condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         target_expr = sa_case((condition, target_expr), else_=None)
     if expr.distinct:
@@ -316,10 +359,17 @@ def _aggregate_function_call(name: str, arg):
     return getattr(func, name)(arg)
 
 
-def _translate_aggregate_expression(expr, alias_tables, base_alias, query, connection):
+def _translate_aggregate_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if isinstance(expr, Count):
         return _translate_count_expression(
-            expr, alias_tables, base_alias, query, connection
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if expr.default is not None:
         raise _UnsupportedTranslation(
@@ -336,12 +386,22 @@ def _translate_aggregate_expression(expr, alias_tables, base_alias, query, conne
 
     source_expr = expr.source_expressions[0]
     target_expr = _translate_expression(
-        source_expr, alias_tables, base_alias, query, connection
+        source_expr,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
     )
 
     if expr.filter is not None:
         condition = _translate_when_condition(
-            expr.filter.condition, alias_tables, base_alias, query, connection
+            expr.filter.condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         target_expr = sa_case((condition, target_expr), else_=None)
     if expr.distinct:
@@ -373,9 +433,25 @@ def _translate_aggregate_expression(expr, alias_tables, base_alias, query, conne
     )
 
 
-def _translate_combined_expression(expr, alias_tables, base_alias, query, connection):
-    lhs = _translate_expression(expr.lhs, alias_tables, base_alias, query, connection)
-    rhs = _translate_expression(expr.rhs, alias_tables, base_alias, query, connection)
+def _translate_combined_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    lhs = _translate_expression(
+        expr.lhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
+    rhs = _translate_expression(
+        expr.rhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
 
     connector = expr.connector
     if connector == Combinable.ADD:
@@ -406,41 +482,75 @@ def _translate_combined_expression(expr, alias_tables, base_alias, query, connec
     )
 
 
-def _translate_when_condition(condition, alias_tables, base_alias, query, connection):
+def _translate_when_condition(
+    condition, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if isinstance(condition, WhereNode):
         translated = _translate_where(
-            condition, alias_tables, base_alias, query, connection
+            condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         if translated is None:
             raise _UnsupportedTranslation("When() condition resolved to empty predicate.")
         return translated
     if isinstance(condition, Lookup):
         return _translate_lookup(
-            condition, alias_tables, base_alias, query, connection
+            condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if hasattr(condition, "resolve_expression"):
         return _translate_expression(
-            condition, alias_tables, base_alias, query, connection
+            condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     raise _UnsupportedTranslation(
         f"When() condition type {condition.__class__.__name__!r} is not supported."
     )
 
 
-def _translate_case_expression(expr, alias_tables, base_alias, query, connection):
+def _translate_case_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     when_pairs = []
     for when in expr.cases:
         if not isinstance(when, When):
             raise _UnsupportedTranslation("Case() contains a non-When case entry.")
         cond_expr = _translate_when_condition(
-            when.condition, alias_tables, base_alias, query, connection
+            when.condition,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         result_expr = _translate_expression(
-            when.result, alias_tables, base_alias, query, connection
+            when.result,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         when_pairs.append((cond_expr, result_expr))
     default_expr = _translate_expression(
-        expr.default, alias_tables, base_alias, query, connection
+        expr.default,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
     )
     if not when_pairs:
         return default_expr
@@ -490,9 +600,18 @@ def _sqlalchemy_type_for_cast(cast_expr):
     )
 
 
-def _translate_allowed_func_expression(expr, alias_tables, base_alias, query, connection):
+def _translate_allowed_func_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     args = [
-        _translate_expression(arg, alias_tables, base_alias, query, connection)
+        _translate_expression(
+            arg,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
         for arg in expr.source_expressions
     ]
     if isinstance(expr, Lower):
@@ -520,7 +639,85 @@ def _translate_allowed_func_expression(expr, alias_tables, base_alias, query, co
     )
 
 
-def _translate_expression(expr, alias_tables, base_alias, query, connection):
+def _translate_subquery_expression(
+    expr,
+    alias_tables,
+    base_alias,
+    query,
+    connection,
+    outer_alias_tables=None,
+    *,
+    scalar: bool,
+):
+    inner_query = expr.query if isinstance(expr, (Subquery, Exists)) else expr
+    if not isinstance(inner_query, Query):
+        raise _UnsupportedTranslation(
+            f"Unsupported subquery expression payload {inner_query.__class__.__name__!r}."
+        )
+    compiler = inner_query.get_compiler(connection=connection)
+    if not hasattr(compiler, "_as_sqlalchemy_statement"):
+        raise _UnsupportedTranslation(
+            "Subquery uses an unsupported compiler implementation."
+        )
+
+    upstream_aliases = {}
+    if outer_alias_tables:
+        upstream_aliases.update(outer_alias_tables)
+    upstream_aliases.update(alias_tables)
+    stmt = compiler._as_sqlalchemy_statement(
+        outer_alias_tables=upstream_aliases,
+        with_limits=True,
+        with_col_aliases=False,
+    )
+    if isinstance(expr, Exists):
+        return stmt.exists()
+    if scalar:
+        selected = list(stmt.selected_columns)
+        if len(selected) != 1:
+            raise _UnsupportedTranslation(
+                "Scalar subquery must select exactly one column."
+            )
+        return stmt.scalar_subquery()
+    return stmt
+
+
+def _translate_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    if isinstance(expr, Query):
+        return _translate_subquery_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+            scalar=True,
+        )
+    if isinstance(expr, Subquery):
+        return _translate_subquery_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+            scalar=True,
+        )
+    if isinstance(expr, Exists):
+        return _translate_subquery_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+            scalar=False,
+        )
+    if isinstance(expr, (OuterRef, ResolvedOuterRef)):
+        raise _UnsupportedTranslation(
+            "Unresolved OuterRef reached SQLAlchemy translation stage."
+        )
     if isinstance(expr, SAExpression):
         return _resolve_sa_expression(expr, query, alias_tables, base_alias)
     if isinstance(expr, RawSQL):
@@ -528,51 +725,96 @@ def _translate_expression(expr, alias_tables, base_alias, query, connection):
             "RawSQL is forbidden in SQLAlchemy compiler; use SA(...)."
         )
     if isinstance(expr, Col):
-        return _column_for_lookup(expr, alias_tables, base_alias)
+        return _column_for_lookup(
+            expr, alias_tables, base_alias, outer_alias_tables=outer_alias_tables
+        )
     if isinstance(expr, F):
         return _resolve_column_for_ref(query.model, expr.name, alias_tables, base_alias)
     if isinstance(expr, Value):
         return literal(expr.value)
     if isinstance(expr, ExpressionWrapper):
         return _translate_expression(
-            expr.expression, alias_tables, base_alias, query, connection
+            expr.expression,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if isinstance(expr, CombinedExpression):
         return _translate_combined_expression(
-            expr, alias_tables, base_alias, query, connection
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if isinstance(expr, Aggregate):
         return _translate_aggregate_expression(
-            expr, alias_tables, base_alias, query, connection
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if isinstance(expr, Case):
         return _translate_case_expression(
-            expr, alias_tables, base_alias, query, connection
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if isinstance(expr, When):
         raise _UnsupportedTranslation("Standalone When() is not supported; use inside Case().")
     if isinstance(expr, Func):
         return _translate_allowed_func_expression(
-            expr, alias_tables, base_alias, query, connection
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     raise _UnsupportedTranslation(
         f"Unsupported expression type {expr.__class__.__name__!r}."
     )
 
 
-def _translate_bound_value(value, alias_tables, base_alias, query, connection):
+def _translate_bound_value(
+    value, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if hasattr(value, "resolve_expression"):
-        return _translate_expression(value, alias_tables, base_alias, query, connection)
+        return _translate_expression(
+            value,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
     if isinstance(value, Value):
         return value.value
     return value
 
 
-def _translate_lookup_rhs(rhs, alias_tables, base_alias, query, connection):
+def _translate_lookup_rhs(
+    rhs, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if isinstance(rhs, Value):
         return rhs.value
     if hasattr(rhs, "resolve_expression"):
-        return _translate_expression(rhs, alias_tables, base_alias, query, connection)
+        return _translate_expression(
+            rhs,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
     return rhs
 
 
@@ -586,25 +828,55 @@ def _literal_text_rhs(rhs, lookup_name):
     return str(rhs)
 
 
-def _translate_lookup(lookup, alias_tables, base_alias, query, connection):
+def _translate_lookup(
+    lookup, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if not isinstance(lookup, Lookup):
         raise _UnsupportedTranslation("Where child is not a lookup.")
     lhs_expr = _lookup_lhs_expression(
-        lookup.lhs, alias_tables, base_alias, query, connection
+        lookup.lhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
     )
     name = lookup.lookup_name
     rhs = _translate_lookup_rhs(
-        lookup.rhs, alias_tables, base_alias, query, connection
+        lookup.rhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
     )
 
     if name == "exact":
         return lhs_expr.is_(None) if rhs is None else lhs_expr == rhs
     if name == "in":
+        if isinstance(lookup.rhs, (Query, Subquery)):
+            subquery_stmt = _translate_subquery_expression(
+                lookup.rhs,
+                alias_tables,
+                base_alias,
+                query,
+                connection,
+                outer_alias_tables=outer_alias_tables,
+                scalar=False,
+            )
+            return lhs_expr.in_(subquery_stmt)
+        if _is_sa_clause_element(rhs):
+            return lhs_expr.in_(rhs)
         if not isinstance(rhs, (list, tuple, set)):
             raise _UnsupportedTranslation("IN lookup rhs must be a sequence.")
         values = [
             _translate_bound_value(
-                value, alias_tables, base_alias, query, connection
+                value,
+                alias_tables,
+                base_alias,
+                query,
+                connection,
+                outer_alias_tables=outer_alias_tables,
             )
             for value in rhs
         ]
@@ -644,10 +916,20 @@ def _translate_lookup(lookup, alias_tables, base_alias, query, connection):
         if not isinstance(rhs, (list, tuple)) or len(rhs) != 2:
             raise _UnsupportedTranslation("Range lookup rhs must be a 2-item sequence.")
         start = _translate_bound_value(
-            rhs[0], alias_tables, base_alias, query, connection
+            rhs[0],
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         end = _translate_bound_value(
-            rhs[1], alias_tables, base_alias, query, connection
+            rhs[1],
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
         return lhs_expr.between(start, end)
     if name == "regex":
@@ -666,7 +948,9 @@ def _translate_lookup(lookup, alias_tables, base_alias, query, connection):
     raise _UnsupportedTranslation(f"Lookup {name!r} is not supported.")
 
 
-def _translate_where(node, alias_tables, base_alias, query, connection):
+def _translate_where(
+    node, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if node is None:
         return None
     if isinstance(node, WhereNode):
@@ -676,7 +960,12 @@ def _translate_where(node, alias_tables, base_alias, query, connection):
             )
         translated_children = [
             _translate_where(
-                child, alias_tables, base_alias, query, connection
+                child,
+                alias_tables,
+                base_alias,
+                query,
+                connection,
+                outer_alias_tables=outer_alias_tables,
             )
             for child in node.children
         ]
@@ -685,7 +974,14 @@ def _translate_where(node, alias_tables, base_alias, query, connection):
             return None
         expr = and_(*translated_children) if node.connector == AND else or_(*translated_children)
         return not_(expr) if node.negated else expr
-    return _translate_lookup(node, alias_tables, base_alias, query, connection)
+    return _translate_lookup(
+        node,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
 
 
 def _translate_order_by(query, alias_tables, base_alias, select_aliases):
@@ -717,11 +1013,54 @@ def _translate_order_by(query, alias_tables, base_alias, select_aliases):
     return order_by
 
 
-def _translate_select_expression(expr, alias_tables, base_alias, query, connection):
-    return _translate_expression(expr, alias_tables, base_alias, query, connection)
+def _translate_compound_order_by(query, selected_columns):
+    order_by = []
+    if not query.order_by:
+        return order_by
+    for token in query.order_by:
+        if not isinstance(token, str):
+            raise _UnsupportedTranslation(
+                "Non-string order_by entries are not supported in compound queries."
+            )
+        if token == "?":
+            raise _UnsupportedTranslation(
+                "Random ordering is not supported in compound queries."
+            )
+        descending = token.startswith("-")
+        field_name = token[1:] if descending else token
+        if not query.standard_ordering:
+            descending = not descending
+        if field_name == "pk" and query.model is not None:
+            field_name = query.model._meta.pk.column
+        if LOOKUP_SEP in field_name:
+            raise _UnsupportedTranslation(
+                "Joined/transformed order_by is not supported in compound queries."
+            )
+        if field_name not in selected_columns:
+            raise _UnsupportedTranslation(
+                f"Unknown compound order_by column {field_name!r}."
+            )
+        expr = selected_columns[field_name]
+        order_by.append(expr.desc() if descending else expr.asc())
+    return order_by
 
 
-def _translate_group_by_entry(entry, alias_tables, base_alias, query, connection):
+def _translate_select_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    return _translate_expression(
+        expr,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
+
+
+def _translate_group_by_entry(
+    entry, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
     if isinstance(entry, tuple):
         sql, params = entry
         if params:
@@ -730,7 +1069,14 @@ def _translate_group_by_entry(entry, alias_tables, base_alias, query, connection
             )
         return literal_column(sql)
     if hasattr(entry, "resolve_expression"):
-        return _translate_expression(entry, alias_tables, base_alias, query, connection)
+        return _translate_expression(
+            entry,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
     if isinstance(entry, str):
         return literal_column(entry)
     raise _UnsupportedTranslation(
@@ -772,8 +1118,6 @@ class SQLCompiler(ExtractedSQLCompiler):
     """
 
     def _is_translatable(self):
-        if self.query.combinator:
-            return False
         if self.query.extra_select or self.query.extra:
             return False
         if self.query.select_related:
@@ -785,6 +1129,10 @@ class SQLCompiler(ExtractedSQLCompiler):
         return True
 
     def compile(self, node):
+        if isinstance(node, (Query, Subquery, Exists)):
+            # pre_sql_setup() compiles select entries for bookkeeping. For
+            # query expressions we compile them later through SQLAlchemy AST.
+            return "NULL", []
         if isinstance(node, SAExpression):
             if self.query.model is None:
                 raise _UnsupportedTranslation(
@@ -797,18 +1145,75 @@ class SQLCompiler(ExtractedSQLCompiler):
             return _compiled_sql_and_params(sa_expr, self.connection)
         return super().compile(node)
 
-    def as_sql(self, with_limits=True, with_col_aliases=False):
-        if not self._is_translatable():
+    def _build_combinator_statement(self, with_limits, outer_alias_tables):
+        parts = []
+        for combined_query in self.query.combined_queries:
+            compiler = combined_query.get_compiler(
+                self.using,
+                self.connection,
+                self.elide_empty,
+            )
+            if not hasattr(compiler, "_as_sqlalchemy_statement"):
+                raise _UnsupportedTranslation(
+                    "Compound query part uses unsupported compiler implementation."
+                )
+            parts.append(
+                compiler._as_sqlalchemy_statement(
+                    with_limits=True,
+                    with_col_aliases=True,
+                    outer_alias_tables=outer_alias_tables,
+                )
+            )
+        if not parts:
+            raise _UnsupportedTranslation("Compound query has no parts.")
+
+        if self.query.combinator == "union":
+            stmt = (
+                sa_union_all(*parts)
+                if self.query.combinator_all
+                else sa_union(*parts)
+            )
+        elif self.query.combinator == "intersection":
+            stmt = sa_intersect(*parts)
+        elif self.query.combinator == "difference":
+            stmt = sa_except(*parts)
+        else:
             raise _UnsupportedTranslation(
-                "Only non-combined, non-select_related selects are supported."
+                f"Unsupported compound combinator {self.query.combinator!r}."
             )
 
+        selected_columns = {
+            col.key: col for col in stmt.selected_columns if getattr(col, "key", None)
+        }
+        for order_expr in _translate_compound_order_by(self.query, selected_columns):
+            stmt = stmt.order_by(order_expr)
+        if with_limits and self.query.is_sliced:
+            if self.query.high_mark is not None:
+                stmt = stmt.limit(self.query.high_mark - self.query.low_mark)
+            if self.query.low_mark:
+                stmt = stmt.offset(self.query.low_mark)
+        return stmt
+
+    def _build_select_statement(
+        self, with_limits, with_col_aliases, outer_alias_tables
+    ):
         extra_select, _order_by, group_by = self.pre_sql_setup(
-            with_col_aliases=with_col_aliases
+            with_col_aliases=with_col_aliases or bool(self.query.combinator)
         )
         if extra_select or self.qualify:
             raise _UnsupportedTranslation(
                 "Select has extra/qualify not supported by SA compiler."
+            )
+
+        if self.query.combinator:
+            return self._build_combinator_statement(
+                with_limits=with_limits,
+                outer_alias_tables=outer_alias_tables,
+            )
+
+        if not self._is_translatable():
+            raise _UnsupportedTranslation(
+                "Only non-select_related selects are supported."
             )
 
         from_clause, alias_tables, base_alias = _build_from_clause(
@@ -818,7 +1223,12 @@ class SQLCompiler(ExtractedSQLCompiler):
         select_aliases = {}
         for expr, _, alias in self.select:
             col_expr = _translate_select_expression(
-                expr, alias_tables, base_alias, self.query, self.connection
+                expr,
+                alias_tables,
+                base_alias,
+                self.query,
+                self.connection,
+                outer_alias_tables=outer_alias_tables,
             )
             if alias:
                 col_expr = col_expr.label(alias)
@@ -828,12 +1238,22 @@ class SQLCompiler(ExtractedSQLCompiler):
         stmt = select(*select_cols).select_from(from_clause)
 
         where_expr = _translate_where(
-            self.where, alias_tables, base_alias, self.query, self.connection
+            self.where,
+            alias_tables,
+            base_alias,
+            self.query,
+            self.connection,
+            outer_alias_tables=outer_alias_tables,
         )
         if where_expr is not None:
             stmt = stmt.where(where_expr)
         having_expr = _translate_where(
-            self.having, alias_tables, base_alias, self.query, self.connection
+            self.having,
+            alias_tables,
+            base_alias,
+            self.query,
+            self.connection,
+            outer_alias_tables=outer_alias_tables,
         )
         if having_expr is not None:
             stmt = stmt.having(having_expr)
@@ -846,6 +1266,7 @@ class SQLCompiler(ExtractedSQLCompiler):
                     base_alias,
                     self.query,
                     self.connection,
+                    outer_alias_tables=outer_alias_tables,
                 )
                 for group_item in group_by
             ]
@@ -865,6 +1286,23 @@ class SQLCompiler(ExtractedSQLCompiler):
             if self.query.low_mark:
                 stmt = stmt.offset(self.query.low_mark)
 
+        return stmt
+
+    def _as_sqlalchemy_statement(
+        self, with_limits=True, with_col_aliases=False, outer_alias_tables=None
+    ):
+        return self._build_select_statement(
+            with_limits=with_limits,
+            with_col_aliases=with_col_aliases,
+            outer_alias_tables=outer_alias_tables,
+        )
+
+    def as_sql(self, with_limits=True, with_col_aliases=False):
+        stmt = self._as_sqlalchemy_statement(
+            with_limits=with_limits,
+            with_col_aliases=with_col_aliases,
+            outer_alias_tables=None,
+        )
         return _compiled_sql_and_params(stmt, self.connection)
 
 

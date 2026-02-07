@@ -15,6 +15,7 @@ pytestmark = pytest.mark.postgres
 POSTGRES_URI_ENV = "SADMODELS_TEST_POSTGRES_URI"
 POSTGRES_URI = os.getenv(POSTGRES_URI_ENV, "").strip()
 _PG_MODEL = None
+_PG_LOG_MODEL = None
 _PG_REL_MODELS = None
 
 
@@ -67,6 +68,23 @@ def _get_pg_model():
 
     _PG_MODEL = PGItem
     return _PG_MODEL
+
+
+def _get_pg_log_model():
+    global _PG_LOG_MODEL
+    if _PG_LOG_MODEL is not None:
+        return _PG_LOG_MODEL
+    pg_item = _get_pg_model()
+
+    class PGItemLog(models.Model):
+        item = models.ForeignKey(pg_item, on_delete=models.CASCADE)
+        tag = models.CharField(max_length=40)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    _PG_LOG_MODEL = PGItemLog
+    return _PG_LOG_MODEL
 
 
 def _get_pg_rel_models():
@@ -122,21 +140,25 @@ def runtime():
 @pytest.fixture(scope="module", autouse=True)
 def schema(runtime):
     model_cls = _get_pg_model()
+    log_model = _get_pg_log_model()
     rel_models = _get_pg_rel_models()
     with connection.schema_editor() as schema_editor:
         schema_editor.create_model(model_cls)
+        schema_editor.create_model(log_model)
         for model in rel_models:
             schema_editor.create_model(model)
     yield
     with connection.schema_editor() as schema_editor:
         for model in reversed(rel_models):
             schema_editor.delete_model(model)
+        schema_editor.delete_model(log_model)
         schema_editor.delete_model(model_cls)
 
 
 @pytest.fixture(autouse=True)
 def clean_table(runtime):
     pg_item = _get_pg_model()
+    pg_item_log = _get_pg_log_model()
     pg_author, pg_profile, pg_tag, pg_book, pg_booktag = _get_pg_rel_models()
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
@@ -145,6 +167,7 @@ def clean_table(runtime):
         cursor.execute(f"DELETE FROM {qn(pg_tag._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_profile._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_author._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_item_log._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_item._meta.db_table)}")
 
 
@@ -456,3 +479,74 @@ def test_sqlalchemy_postgres_joins_fk_o2o_reverse_fk_and_m2m():
         .order_by("name")
         .values_list("name", flat=True)
     ) == ["orm", "python"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_subquery_exists_outerref_and_in_lookup():
+    pg_item = _get_pg_model()
+    pg_item_log = _get_pg_log_model()
+    alpha = pg_item.objects.create(name="alpha", quantity=1)
+    beta = pg_item.objects.create(name="beta", quantity=10)
+    gamma = pg_item.objects.create(name="gamma", quantity=0)
+    pg_item_log.objects.create(item=alpha, tag="hot")
+    pg_item_log.objects.create(item=alpha, tag="warm")
+    pg_item_log.objects.create(item=beta, tag="hot")
+
+    first_tag = pg_item_log.objects.filter(item=models.OuterRef("pk")).order_by("id")
+    rows = list(
+        pg_item.objects.annotate(
+            first_tag=models.Subquery(first_tag.values("tag")[:1])
+        )
+        .order_by("id")
+        .values_list("name", "first_tag")
+    )
+    assert rows == [("alpha", "hot"), ("beta", "hot"), ("gamma", None)]
+
+    latest_log_id = pg_item_log.objects.filter(item=models.OuterRef("pk")).order_by("-id")
+    below_latest = list(
+        pg_item.objects.filter(quantity__lt=models.Subquery(latest_log_id.values("id")[:1]))
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert below_latest == ["alpha"]
+
+    has_hot_log = list(
+        pg_item.objects.filter(
+            models.Exists(
+                pg_item_log.objects.filter(
+                    item=models.OuterRef("pk"),
+                    tag__icontains="hot",
+                )
+            )
+        )
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert has_hot_log == ["alpha", "beta"]
+
+    hot_item_ids = pg_item_log.objects.filter(tag__startswith="hot").values("item_id")
+    assert list(
+        pg_item.objects.filter(pk__in=models.Subquery(hot_item_ids))
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_compound_queries_union_intersection_difference():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="alpha", quantity=1)
+    pg_item.objects.create(name="beta", quantity=3)
+    pg_item.objects.create(name="gamma", quantity=5)
+    pg_item.objects.create(name="delta", quantity=7)
+
+    low = pg_item.objects.filter(quantity__lte=3).values_list("name", flat=True)
+    high = pg_item.objects.filter(quantity__gte=7).values_list("name", flat=True)
+    assert list(low.union(high).order_by("name")) == ["alpha", "beta", "delta"]
+
+    with_a = pg_item.objects.filter(name__contains="a").values_list("name", flat=True)
+    at_least_five = pg_item.objects.filter(quantity__gte=5).values_list("name", flat=True)
+    assert list(with_a.intersection(at_least_five).order_by("name")) == ["delta", "gamma"]
+
+    all_names = pg_item.objects.values_list("name", flat=True)
+    assert list(all_names.difference(at_least_five).order_by("name")) == ["alpha", "beta"]

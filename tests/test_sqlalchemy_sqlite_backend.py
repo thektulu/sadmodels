@@ -463,3 +463,69 @@ def test_rawsql_is_forbidden_in_sqlalchemy_compiler():
     SAItem.objects.create(name="alpha", quantity=1)
     with pytest.raises(NotImplementedError, match="RawSQL is forbidden"):
         list(SAItem.objects.annotate(raw=RawSQL("1", ())).values_list("raw", flat=True))
+
+
+def test_subquery_exists_outerref_and_in_lookup():
+    alpha = SAItem.objects.create(name="alpha", quantity=1)
+    beta = SAItem.objects.create(name="beta", quantity=10)
+    gamma = SAItem.objects.create(name="gamma", quantity=0)
+    SAItemLog.objects.create(item=alpha, tag="hot")
+    SAItemLog.objects.create(item=alpha, tag="warm")
+    SAItemLog.objects.create(item=beta, tag="hot")
+
+    first_tag = SAItemLog.objects.filter(item=models.OuterRef("pk")).order_by("id")
+    rows = list(
+        SAItem.objects.annotate(
+            first_tag=models.Subquery(first_tag.values("tag")[:1])
+        )
+        .order_by("id")
+        .values_list("name", "first_tag")
+    )
+    assert rows == [("alpha", "hot"), ("beta", "hot"), ("gamma", None)]
+
+    latest_log_id = SAItemLog.objects.filter(item=models.OuterRef("pk")).order_by("-id")
+    below_latest = list(
+        SAItem.objects.filter(quantity__lt=models.Subquery(latest_log_id.values("id")[:1]))
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert below_latest == ["alpha"]
+
+    has_hot_log = list(
+        SAItem.objects.filter(
+            models.Exists(
+                SAItemLog.objects.filter(
+                    item=models.OuterRef("pk"),
+                    tag__icontains="hot",
+                )
+            )
+        )
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert has_hot_log == ["alpha", "beta"]
+
+    hot_item_ids = SAItemLog.objects.filter(tag__startswith="hot").values("item_id")
+    assert list(
+        SAItem.objects.filter(pk__in=models.Subquery(hot_item_ids))
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta"]
+
+
+def test_compound_queries_union_intersection_difference():
+    SAItem.objects.create(name="alpha", quantity=1)
+    SAItem.objects.create(name="beta", quantity=3)
+    SAItem.objects.create(name="gamma", quantity=5)
+    SAItem.objects.create(name="delta", quantity=7)
+
+    low = SAItem.objects.filter(quantity__lte=3).values_list("name", flat=True)
+    high = SAItem.objects.filter(quantity__gte=7).values_list("name", flat=True)
+    assert list(low.union(high).order_by("name")) == ["alpha", "beta", "delta"]
+
+    with_a = SAItem.objects.filter(name__contains="a").values_list("name", flat=True)
+    at_least_five = SAItem.objects.filter(quantity__gte=5).values_list("name", flat=True)
+    assert list(with_a.intersection(at_least_five).order_by("name")) == ["delta", "gamma"]
+
+    all_names = SAItem.objects.values_list("name", flat=True)
+    assert list(all_names.difference(at_least_five).order_by("name")) == ["alpha", "beta"]
