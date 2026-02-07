@@ -53,6 +53,10 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_queryset_exceptions_ported.py` (`QuerySetExceptionTests` excerpt)
   - `tests/compiler_ported/test_queries_tests_infinite_ordering_ported.py` (`test_infinite_loop` excerpt)
   - `tests/compiler_ported/test_queries_tests_reverse_fk_ported.py` (`test_order_by_reverse_fk`, `test_filter_reverse_non_integer_pk` excerpts)
+  - `tests/compiler_ported/test_queries_tests_isnull_paths_ported.py` (`test_ticket15316_filter_*`, `test_ticket15316_exclude_*`, `test_ticket15316_one2one_*` excerpts)
+  - `tests/compiler_ported/test_queries_tests_query_construction_ported.py` (`test_heterogeneous_qs_combination`, `test_ticket10181`, `test_error_raised_on_filter_with_dictionary` excerpts)
+  - `tests/compiler_ported/test_queries_tests_ordering_joins_ported.py` (`test_tickets_2076_7256`, `test_ticket3037` excerpts)
+  - `tests/compiler_ported/test_queries_tests_values_ordering_ported.py` (`test_tickets_5321_7070`, `test_ticket4358` excerpts)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -78,6 +82,8 @@ Porting rule:
 - `queries/tests.py` delta:
   - deferred queryset unpickling currently raises `AppRegistryNotReady` (`Models aren't loaded yet`) in namespace registry flow; upstream equality assertions are adapted to assert this explicit failure.
   - reverse relation token in `order_by("categoryitem")` is currently unsupported in SQLAlchemy compiler (`Unknown order_by column 'categoryitem'`).
+  - joined relation ordering remains hard-cut in several paths (`order_by("note__note", ...)` -> `Joined/transformed order_by is not supported`; relation tokens like `"extra"` / `"creator"` are currently `Unknown order_by column ...`).
+  - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
 - `expressions/tests.py` delta:
