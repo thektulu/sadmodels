@@ -62,6 +62,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
   - `tests/compiler_ported/test_expressions_repr_ported.py` (`ReprTests` excerpt)
   - `tests/compiler_ported/test_expressions_basic_functions_ported.py` (`BasicExpressionsTests` function-expression excerpts: `test_new_object_save`, `test_new_object_create`, `test_object_update_unsaved_objects`, `test_slicing_of_f_expression_with_annotated_expression` + local positive checks for `Upper`, `Coalesce`, `Cast`)
+  - `tests/compiler_ported/test_expressions_basic_arithmetic_ported.py` (`BasicExpressionsTests` arithmetic/query excerpts: `test_filter_inter_attribute`, `test_update`, `test_arithmetic`, `test_order_of_operations`, `test_parenthesis_priority`)
   - `tests/compiler_ported/test_expressions_subquery_exists_ported.py` (`test_exist_single_field_output_field`, `test_subquery`, `test_subquery_eq`, `test_in_subquery` excerpts)
   - `tests/compiler_ported/test_expressions_numeric_ported.py` (`ExpressionsNumericTests` excerpts: `test_fill_with_value_from_same_object`, `test_increment_value`, `test_filter_not_equals_other_field`, `test_complex_expressions`, `test_decimal_expression`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
