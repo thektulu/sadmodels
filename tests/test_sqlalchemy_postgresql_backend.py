@@ -16,6 +16,7 @@ POSTGRES_URI_ENV = "SADMODELS_TEST_POSTGRES_URI"
 POSTGRES_URI = os.getenv(POSTGRES_URI_ENV, "").strip()
 _PG_MODEL = None
 _PG_LOG_MODEL = None
+_PG_UPSERT_MODEL = None
 _PG_REL_MODELS = None
 
 
@@ -87,6 +88,23 @@ def _get_pg_log_model():
     return _PG_LOG_MODEL
 
 
+def _get_pg_upsert_model():
+    global _PG_UPSERT_MODEL
+    if _PG_UPSERT_MODEL is not None:
+        return _PG_UPSERT_MODEL
+
+    class PGUpsertItem(models.Model):
+        code = models.CharField(max_length=40, unique=True)
+        quantity = models.IntegerField(db_default=models.Value(7))
+        note = models.CharField(max_length=40, db_default=models.Value("seed"))
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    _PG_UPSERT_MODEL = PGUpsertItem
+    return _PG_UPSERT_MODEL
+
+
 def _get_pg_rel_models():
     global _PG_REL_MODELS
     if _PG_REL_MODELS is not None:
@@ -141,16 +159,19 @@ def runtime():
 def schema(runtime):
     model_cls = _get_pg_model()
     log_model = _get_pg_log_model()
+    upsert_model = _get_pg_upsert_model()
     rel_models = _get_pg_rel_models()
     with connection.schema_editor() as schema_editor:
         schema_editor.create_model(model_cls)
         schema_editor.create_model(log_model)
+        schema_editor.create_model(upsert_model)
         for model in rel_models:
             schema_editor.create_model(model)
     yield
     with connection.schema_editor() as schema_editor:
         for model in reversed(rel_models):
             schema_editor.delete_model(model)
+        schema_editor.delete_model(upsert_model)
         schema_editor.delete_model(log_model)
         schema_editor.delete_model(model_cls)
 
@@ -159,6 +180,7 @@ def schema(runtime):
 def clean_table(runtime):
     pg_item = _get_pg_model()
     pg_item_log = _get_pg_log_model()
+    pg_upsert = _get_pg_upsert_model()
     pg_author, pg_profile, pg_tag, pg_book, pg_booktag = _get_pg_rel_models()
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
@@ -168,6 +190,7 @@ def clean_table(runtime):
         cursor.execute(f"DELETE FROM {qn(pg_profile._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_author._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_item_log._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_upsert._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_item._meta.db_table)}")
 
 
@@ -550,3 +573,37 @@ def test_sqlalchemy_postgres_compound_queries_union_intersection_difference():
 
     all_names = pg_item.objects.values_list("name", flat=True)
     assert list(all_names.difference(at_least_five).order_by("name")) == ["alpha", "beta"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_insert_defaults_expressions_and_conflict_modes():
+    pg_upsert = _get_pg_upsert_model()
+    pg_upsert.objects.bulk_create(
+        [
+            pg_upsert(code="base"),
+            pg_upsert(
+                code="expr",
+                quantity=models.Value(13),
+                note=models.functions.Upper(models.Value("mix")),
+            ),
+        ]
+    )
+    assert list(
+        pg_upsert.objects.order_by("code").values_list("code", "quantity", "note")
+    ) == [("base", 7, "seed"), ("expr", 13, "MIX")]
+
+    pg_upsert.objects.bulk_create(
+        [pg_upsert(code="base", quantity=99, note="ignored")],
+        ignore_conflicts=True,
+    )
+    assert pg_upsert.objects.get(code="base").quantity == 7
+    assert pg_upsert.objects.count() == 2
+
+    pg_upsert.objects.bulk_create(
+        [pg_upsert(code="base", quantity=21, note="updated")],
+        update_conflicts=True,
+        update_fields=["quantity", "note"],
+        unique_fields=["code"],
+    )
+    assert pg_upsert.objects.get(code="base").quantity == 21
+    assert pg_upsert.objects.get(code="base").note == "updated"

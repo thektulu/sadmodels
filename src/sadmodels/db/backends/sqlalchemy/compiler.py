@@ -26,9 +26,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import postgresql as sa_postgresql
 from sqlalchemy.dialects import sqlite as sa_sqlite
+from sqlalchemy.dialects.postgresql import insert as sa_postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sa_sqlite_insert
 from sqlalchemy.sql import visitors
 
 from sadmodels.extracted.django.core.exceptions import FieldError, FullResultSet
+from sadmodels.extracted.django.db.models.constants import OnConflict
 from sadmodels.extracted.django.db.models.constants import LOOKUP_SEP
 from sadmodels.extracted.django.db.models.aggregates import (
     Aggregate,
@@ -45,6 +48,7 @@ from sadmodels.extracted.django.db.models.expressions import (
     Col,
     Combinable,
     CombinedExpression,
+    DatabaseDefault,
     Exists,
     ExpressionWrapper,
     F,
@@ -1111,6 +1115,32 @@ def _resolve_sa_expression(expr, query, alias_tables, base_alias):
     return _replace_sa_field_refs(payload, query, alias_tables, base_alias)
 
 
+def _sa_insert_for_vendor(connection, sa_table):
+    if connection.vendor == "sqlite":
+        return sa_sqlite_insert(sa_table)
+    if connection.vendor == "postgresql":
+        return sa_postgresql_insert(sa_table)
+    return insert(sa_table)
+
+
+def _translate_insert_value(
+    value, alias_tables, base_alias, query, connection
+):
+    if isinstance(value, DatabaseDefault):
+        if connection.features.supports_default_keyword_in_insert:
+            return literal_column("DEFAULT")
+        return _translate_expression(
+            value.expression,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+        )
+    if hasattr(value, "resolve_expression"):
+        return _translate_expression(value, alias_tables, base_alias, query, connection)
+    return value
+
+
 class SQLCompiler(ExtractedSQLCompiler):
     """
     SQLAlchemy-Core compilation path for joined/non-joined SELECT queries.
@@ -1307,45 +1337,133 @@ class SQLCompiler(ExtractedSQLCompiler):
 
 
 class SQLInsertCompiler(ExtractedSQLInsertCompiler):
-    def _can_translate(self):
-        return (
-            self.query.fields
-            and not self.query.on_conflict
-            and not self.query.update_fields
-            and not self.query.unique_fields
+    def _prepare_insert_values(self):
+        fields = list(self.query.fields)
+        if fields:
+            value_cols = []
+            supports_default_keyword_in_bulk_insert = (
+                self.connection.features.supports_default_keyword_in_bulk_insert
+            )
+            for field in list(fields):
+                field_values = []
+                for obj in self.query.objs:
+                    value = self.pre_save_val(field, obj)
+                    if not isinstance(value, DatabaseDefault):
+                        value = self.prepare_value(field, value)
+                    field_values.append(value)
+
+                if not field.has_db_default():
+                    value_cols.append(field_values)
+                    continue
+
+                if len(fields) > 1 and all(
+                    isinstance(value, DatabaseDefault) for value in field_values
+                ):
+                    fields.remove(field)
+                    continue
+
+                if supports_default_keyword_in_bulk_insert:
+                    value_cols.append(field_values)
+                    continue
+
+                prepared_db_default = self.prepare_value(field, field.db_default)
+                value_cols.append(
+                    [
+                        prepared_db_default
+                        if isinstance(value, DatabaseDefault)
+                        else value
+                        for value in field_values
+                    ]
+                )
+
+            value_rows = list(zip(*value_cols))
+            return fields, value_rows
+
+        # Model only has generated/default columns; emit default-value inserts.
+        return [], [tuple() for _ in self.query.objs]
+
+    def _apply_on_conflict(self, stmt):
+        on_conflict = self.query.on_conflict
+        if on_conflict is None:
+            return stmt
+        if on_conflict == OnConflict.IGNORE:
+            if not hasattr(stmt, "on_conflict_do_nothing"):
+                raise _UnsupportedTranslation(
+                    "Conflict ignore is unsupported for this SQLAlchemy backend."
+                )
+            return stmt.on_conflict_do_nothing()
+        if on_conflict == OnConflict.UPDATE:
+            if not hasattr(stmt, "on_conflict_do_update"):
+                raise _UnsupportedTranslation(
+                    "Conflict update is unsupported for this SQLAlchemy backend."
+                )
+            if not self.query.unique_fields:
+                raise _UnsupportedTranslation(
+                    "Conflict update requires unique_fields."
+                )
+            if not self.query.update_fields:
+                raise _UnsupportedTranslation(
+                    "Conflict update requires update_fields."
+                )
+            unique_cols = [field.column for field in self.query.unique_fields]
+            update_cols = [field.column for field in self.query.update_fields]
+            return stmt.on_conflict_do_update(
+                index_elements=unique_cols,
+                set_={col: stmt.excluded[col] for col in update_cols},
+            )
+        raise _UnsupportedTranslation(
+            f"Unsupported on_conflict mode {on_conflict!r}."
         )
 
-    def as_sql(self):
-        if not self._can_translate():
-            raise _UnsupportedTranslation(
-                "Insert supports only plain fields without conflict/update clauses."
-            )
-
-        sa_table = _model_table(self.query.model)
-        fields = list(self.query.fields)
-        rows = []
-        for obj in self.query.objs:
-            row = {}
-            for field in fields:
-                value = self.pre_save_val(field, obj)
-                value = self.prepare_value(field, value)
-                if hasattr(value, "as_sql"):
-                    raise _UnsupportedTranslation(
-                        "Insert expressions/default expressions not supported."
-                    )
-                row[field.column] = value
-            rows.append(row)
-
-        stmt = insert(sa_table)
-        stmt = stmt.values(rows[0] if len(rows) == 1 else rows)
-
+    def _compile_insert_statement(self, stmt):
         if self.returning_fields:
-            returning_cols = [sa_table.c[f.column] for f in self.returning_fields]
+            returning_cols = [stmt.table.c[f.column] for f in self.returning_fields]
             stmt = stmt.returning(*returning_cols)
             self.returning_params = ()
+        return _compiled_sql_and_params(stmt, self.connection)
 
-        sql, params = _compiled_sql_and_params(stmt, self.connection)
-        return [(sql, params)]
+    def as_sql(self):
+        sa_table = _model_table(self.query.model)
+        alias_tables, base_alias = _single_alias_tables(self.query)
+        fields, value_rows = self._prepare_insert_values()
+        base_stmt = self._apply_on_conflict(_sa_insert_for_vendor(self.connection, sa_table))
+
+        row_dicts = []
+        for row in value_rows:
+            if not fields:
+                row_dicts.append({})
+                continue
+            row_dict = {}
+            for field, value in zip(fields, row):
+                row_dict[field.column] = _translate_insert_value(
+                    value,
+                    alias_tables,
+                    base_alias,
+                    self.query,
+                    self.connection,
+                )
+            row_dicts.append(row_dict)
+
+        if not row_dicts:
+            return []
+        if len(row_dicts) == 1:
+            stmt = base_stmt.values(row_dicts[0])
+            sql, params = self._compile_insert_statement(stmt)
+            return [(sql, params)]
+        if row_dicts and all(row_dicts):
+            stmt = base_stmt.values(row_dicts)
+            sql, params = self._compile_insert_statement(stmt)
+            return [(sql, params)]
+
+        if self.returning_fields:
+            raise _UnsupportedTranslation(
+                "Returning with per-row default-only inserts is not supported."
+            )
+        compiled = []
+        for row_dict in row_dicts:
+            stmt = base_stmt.values(row_dict)
+            compiled.append(_compiled_sql_and_params(stmt, self.connection))
+        return compiled
 
 
 class SQLDeleteCompiler(ExtractedSQLDeleteCompiler):

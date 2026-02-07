@@ -78,6 +78,15 @@ class SABookTag(models.Model):
         namespace = "sadmodels_sqlalchemy_tests"
 
 
+class SAUpsertItem(models.Model):
+    code = models.CharField(max_length=40, unique=True)
+    quantity = models.IntegerField(db_default=models.Value(7))
+    note = models.CharField(max_length=40, db_default=models.Value("seed"))
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
 @pytest.fixture(scope="module", autouse=True)
 def runtime():
     _configure_runtime()
@@ -93,8 +102,10 @@ def schema():
         schema_editor.create_model(SATag)
         schema_editor.create_model(SABook)
         schema_editor.create_model(SABookTag)
+        schema_editor.create_model(SAUpsertItem)
     yield
     with connection.schema_editor() as schema_editor:
+        schema_editor.delete_model(SAUpsertItem)
         schema_editor.delete_model(SABookTag)
         schema_editor.delete_model(SABook)
         schema_editor.delete_model(SATag)
@@ -108,6 +119,7 @@ def schema():
 def clean_table():
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {qn(SAUpsertItem._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SABookTag._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SABook._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SATag._meta.db_table)}")
@@ -529,3 +541,35 @@ def test_compound_queries_union_intersection_difference():
 
     all_names = SAItem.objects.values_list("name", flat=True)
     assert list(all_names.difference(at_least_five).order_by("name")) == ["alpha", "beta"]
+
+
+def test_insert_defaults_expressions_and_conflict_modes():
+    SAUpsertItem.objects.bulk_create(
+        [
+            SAUpsertItem(code="base"),
+            SAUpsertItem(
+                code="expr",
+                quantity=models.Value(13),
+                note=models.functions.Upper(models.Value("mix")),
+            ),
+        ]
+    )
+    assert list(
+        SAUpsertItem.objects.order_by("code").values_list("code", "quantity", "note")
+    ) == [("base", 7, "seed"), ("expr", 13, "MIX")]
+
+    SAUpsertItem.objects.bulk_create(
+        [SAUpsertItem(code="base", quantity=99, note="ignored")],
+        ignore_conflicts=True,
+    )
+    assert SAUpsertItem.objects.get(code="base").quantity == 7
+    assert SAUpsertItem.objects.count() == 2
+
+    SAUpsertItem.objects.bulk_create(
+        [SAUpsertItem(code="base", quantity=21, note="updated")],
+        update_conflicts=True,
+        update_fields=["quantity", "note"],
+        unique_fields=["code"],
+    )
+    assert SAUpsertItem.objects.get(code="base").quantity == 21
+    assert SAUpsertItem.objects.get(code="base").note == "updated"
