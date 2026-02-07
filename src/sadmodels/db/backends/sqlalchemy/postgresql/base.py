@@ -8,6 +8,7 @@ from sadmodels.extracted.django.db.backends.postgresql.base import (
 )
 
 from .._common import create_sqlalchemy_engine, unwrap_dbapi_connection
+from .operations import DatabaseOperations
 
 if not is_psycopg3:
     import psycopg2.extras
@@ -20,6 +21,7 @@ class DatabaseWrapper(DjangoPostgreSQLDatabaseWrapper):
     """
 
     display_name = "PostgreSQL (SQLAlchemy)"
+    ops_class = DatabaseOperations
 
     @property
     def pool(self):

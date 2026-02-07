@@ -8,6 +8,7 @@ from sadmodels.extracted.django.db.backends.sqlite3.base import (
 )
 
 from .._common import create_sqlalchemy_engine, unwrap_dbapi_connection
+from .operations import DatabaseOperations
 
 
 class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
@@ -17,6 +18,7 @@ class DatabaseWrapper(DjangoSQLiteDatabaseWrapper):
     """
 
     display_name = "SQLite (SQLAlchemy)"
+    ops_class = DatabaseOperations
 
     def get_connection_params(self):
         conn_params = super().get_connection_params()

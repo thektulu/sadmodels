@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import importlib.util
+import os
+from urllib.parse import urlparse
+
+import pytest
+
+from sadmodels import NamespaceConfig, configure
+from sadmodels.extracted.django.db import connection, models
+
+pytestmark = pytest.mark.postgres
+
+POSTGRES_URI_ENV = "SADMODELS_TEST_POSTGRES_URI"
+POSTGRES_URI = os.getenv(POSTGRES_URI_ENV, "").strip()
+_PG_MODEL = None
+
+
+def _ensure_postgres_ready() -> None:
+    if not POSTGRES_URI:
+        pytest.skip(f"Set {POSTGRES_URI_ENV} to run PostgreSQL integration tests.")
+    if importlib.util.find_spec("psycopg") is None:
+        pytest.skip("psycopg is not installed.")
+
+
+def _db_config_from_uri(uri: str) -> dict[str, object]:
+    parsed = urlparse(uri)
+    if parsed.scheme not in {"postgresql", "postgresql+psycopg", "postgres"}:
+        raise ValueError(
+            f"Unsupported PostgreSQL URI scheme {parsed.scheme!r} for {POSTGRES_URI_ENV}."
+        )
+    name = parsed.path.lstrip("/")
+    if not name:
+        raise ValueError(f"{POSTGRES_URI_ENV} must include a database name.")
+    return {
+        "ENGINE": "sadmodels.db.backends.sqlalchemy.postgresql",
+        "NAME": name,
+        "USER": parsed.username or "",
+        "PASSWORD": parsed.password or "",
+        "HOST": parsed.hostname or "",
+        "PORT": str(parsed.port or ""),
+        "OPTIONS": {"sqlalchemy": {"url": "postgresql+psycopg://"}},
+    }
+
+
+def _configure_runtime() -> None:
+    _ensure_postgres_ready()
+    configure(
+        databases={"default": _db_config_from_uri(POSTGRES_URI)},
+        namespaces={"sadmodels_pg_tests": NamespaceConfig()},
+    )
+
+
+def _get_pg_model():
+    global _PG_MODEL
+    if _PG_MODEL is not None:
+        return _PG_MODEL
+
+    class PGItem(models.Model):
+        name = models.CharField(max_length=120)
+        quantity = models.IntegerField(default=0)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    _PG_MODEL = PGItem
+    return _PG_MODEL
+
+
+@pytest.fixture(scope="module", autouse=True)
+def runtime():
+    _configure_runtime()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def schema(runtime):
+    model_cls = _get_pg_model()
+    with connection.schema_editor() as schema_editor:
+        schema_editor.create_model(model_cls)
+    yield
+    with connection.schema_editor() as schema_editor:
+        schema_editor.delete_model(model_cls)
+
+
+@pytest.fixture(autouse=True)
+def clean_table(runtime):
+    _get_pg_model().objects.all().delete()
+
+
+def test_sqlalchemy_postgres_backend_crud_roundtrip():
+    pg_item = _get_pg_model()
+    alpha = pg_item.objects.create(name="alpha", quantity=3)
+    beta = pg_item.objects.create(name="beta", quantity=8)
+
+    assert pg_item.objects.count() == 2
+    assert pg_item.objects.get(pk=alpha.pk).name == "alpha"
+
+    pg_item.objects.filter(pk=beta.pk).update(quantity=9)
+    values = list(pg_item.objects.order_by("-quantity").values_list("name", flat=True))
+    assert values == ["beta", "alpha"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_compiler_module_is_active():
+    compiler_cls = connection.ops.compiler("SQLCompiler")
+    assert compiler_cls.__module__ == "sadmodels.db.backends.sqlalchemy.compiler"

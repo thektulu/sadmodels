@@ -57,3 +57,7 @@ def test_sqlalchemy_backend_crud_roundtrip():
     values = list(SAItem.objects.order_by("-quantity").values_list("name", flat=True))
     assert values == ["beta", "alpha"]
 
+
+def test_sqlalchemy_compiler_module_is_active():
+    compiler_cls = connection.ops.compiler("SQLCompiler")
+    assert compiler_cls.__module__ == "sadmodels.db.backends.sqlalchemy.compiler"
