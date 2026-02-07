@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from typing import Any
 
@@ -63,7 +64,20 @@ from sadmodels.extracted.django.db.models.expressions import (
 )
 from sadmodels.extracted.django.db.models.lookups import Lookup
 from sadmodels.extracted.django.db.models.sql.constants import INNER, LOUTER
-from sadmodels.extracted.django.db.models.functions import Cast, Coalesce, Length, Lower, Upper
+from sadmodels.extracted.django.db.models.functions import (
+    Cast,
+    Coalesce,
+    Extract,
+    Length,
+    Lower,
+    Now,
+    Trunc,
+    TruncDate,
+    TruncTime,
+    Upper,
+)
+from sadmodels.extracted.django.db.models.functions.datetime import TruncBase
+from sadmodels.extracted.django.db.models.fields.json import KeyTextTransform, KeyTransform
 from sadmodels.extracted.django.db.models.sql.query import Query
 from sadmodels.extracted.django.db.models.sql.compiler import (
     SQLAggregateCompiler,
@@ -73,7 +87,7 @@ from sadmodels.extracted.django.db.models.sql.compiler import (
     SQLUpdateCompiler as ExtractedSQLUpdateCompiler,
 )
 from sadmodels.extracted.django.db.models.sql.datastructures import Join
-from sadmodels.extracted.django.db.models.sql.where import AND, OR, WhereNode
+from sadmodels.extracted.django.db.models.sql.where import AND, OR, XOR, WhereNode
 from sadmodels.sa import SAExpression, SAD_FIELD_REF_ANNOTATION
 from .errors import (
     UnsupportedTranslation as _UnsupportedTranslation,
@@ -292,6 +306,60 @@ def _lookup_lhs_expression(
 
 def _is_sa_clause_element(value) -> bool:
     return hasattr(value, "_compiler_dispatch")
+
+
+def _is_json_field(output_field) -> bool:
+    if output_field is None:
+        return False
+    get_internal_type = getattr(output_field, "get_internal_type", None)
+    if get_internal_type is None:
+        return False
+    return get_internal_type() == "JSONField"
+
+
+def _is_json_lookup_lhs(lookup) -> bool:
+    lhs_field = getattr(getattr(lookup, "lhs", None), "output_field", None)
+    return _is_json_field(lhs_field)
+
+
+def _json_path_from_key_transform(expr):
+    if not isinstance(expr, KeyTransform):
+        return expr, [], False
+    keys = []
+    current = expr
+    text_mode = isinstance(expr, KeyTextTransform)
+    while isinstance(current, KeyTransform):
+        keys.insert(0, current.key_name)
+        current = current.lhs
+    return current, keys, text_mode
+
+
+def _format_sqlite_json_path(keys):
+    path = "$"
+    for key in keys:
+        if str(key).isdigit():
+            path += f"[{key}]"
+        else:
+            path += f".{json.dumps(str(key))}"
+    return path
+
+
+def _json_has_key_sqlite(lhs_expr, key):
+    path = _format_sqlite_json_path([str(key)])
+    return func.json_type(lhs_expr, path).is_not(None)
+
+
+def _translate_xor(translated_children):
+    if len(translated_children) == 1:
+        return translated_children[0]
+    lhs = or_(*translated_children)
+    parity = None
+    for child in translated_children:
+        bit = sa_case((child, 1), else_=0)
+        parity = bit if parity is None else parity + bit
+    if len(translated_children) > 2:
+        parity = parity % 2
+    return and_(lhs, parity == 1)
 
 
 def _resolve_field(model, field_name):
@@ -604,9 +672,148 @@ def _sqlalchemy_type_for_cast(cast_expr):
     )
 
 
+def _translate_extract_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    lhs = _translate_expression(
+        expr.lhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
+    part = expr.lookup_name
+    if part in {"year", "month", "day", "week", "hour", "minute", "second"}:
+        return func.extract(part, lhs)
+    if part == "week_day":
+        # Django week_day is Sunday=1..Saturday=7.
+        return func.extract("dow", lhs) + 1
+    if part == "iso_week_day":
+        if connection.vendor == "postgresql":
+            return func.extract("isodow", lhs)
+        dow = func.extract("dow", lhs)
+        return sa_case((dow == 0, 7), else_=dow)
+    if part == "quarter":
+        return sa_cast(((func.extract("month", lhs) - 1) / 3) + 1, sa_types.Integer())
+    if part == "iso_year":
+        if connection.vendor == "postgresql":
+            return func.extract("isoyear", lhs)
+        raise _unsupported_backend_capability(
+            "iso_year extract is unsupported on SQLite in SA compiler stage."
+        )
+    raise _unsupported_expression(f"Extract lookup {part!r} is not supported.")
+
+
+def _translate_trunc_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    lhs = _translate_expression(
+        expr.lhs,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
+    kind = expr.kind
+    if kind == "date":
+        return func.date(lhs)
+    if kind == "time":
+        return func.time(lhs)
+    if kind in {"year", "quarter", "month", "week", "day", "hour", "minute", "second"}:
+        if connection.vendor == "postgresql":
+            return func.date_trunc(kind, lhs)
+        if connection.vendor == "sqlite":
+            output_field = getattr(expr, "output_field", None)
+            output_type = (
+                output_field.get_internal_type()
+                if output_field is not None and hasattr(output_field, "get_internal_type")
+                else None
+            )
+            pattern_by_kind = {
+                "year": "%Y-01-01 00:00:00",
+                "month": "%Y-%m-01 00:00:00",
+                "day": "%Y-%m-%d 00:00:00",
+                "hour": "%Y-%m-%d %H:00:00",
+                "minute": "%Y-%m-%d %H:%M:00",
+                "second": "%Y-%m-%d %H:%M:%S",
+            }
+            if output_type == "DateField":
+                pattern_by_kind = {
+                    "year": "%Y-01-01",
+                    "month": "%Y-%m-01",
+                    "day": "%Y-%m-%d",
+                }
+            if kind in pattern_by_kind:
+                return func.strftime(pattern_by_kind[kind], lhs)
+        raise _unsupported_backend_capability(
+            f"Trunc kind {kind!r} is unsupported for backend {connection.vendor!r}."
+        )
+    raise _unsupported_expression(f"Trunc kind {kind!r} is not supported.")
+
+
+def _translate_now_expression(connection):
+    if connection.vendor == "postgresql":
+        return func.statement_timestamp()
+    if connection.vendor == "sqlite":
+        return func.current_timestamp()
+    raise _unsupported_backend_capability(
+        f"Now() is unsupported for backend {connection.vendor!r}."
+    )
+
+
+def _translate_key_transform_expression(
+    expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
+):
+    base_expr, keys, text_mode = _json_path_from_key_transform(expr)
+    lhs = _translate_expression(
+        base_expr,
+        alias_tables,
+        base_alias,
+        query,
+        connection,
+        outer_alias_tables=outer_alias_tables,
+    )
+    if connection.vendor == "postgresql":
+        current = lhs
+        for index, key in enumerate(keys):
+            is_last = index == len(keys) - 1
+            op = "->>" if is_last and text_mode else "->"
+            token = int(key) if str(key).isdigit() else str(key)
+            current = current.op(op)(token)
+        return current
+    if connection.vendor == "sqlite":
+        return func.json_extract(lhs, _format_sqlite_json_path(keys))
+    raise _unsupported_backend_capability(
+        f"JSON key transforms are unsupported for backend {connection.vendor!r}."
+    )
+
+
 def _translate_allowed_func_expression(
     expr, alias_tables, base_alias, query, connection, outer_alias_tables=None
 ):
+    if isinstance(expr, Extract):
+        return _translate_extract_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
+    if isinstance(expr, (TruncBase, Trunc, TruncDate, TruncTime)):
+        return _translate_trunc_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
+    if isinstance(expr, Now):
+        return _translate_now_expression(connection)
+
     args = [
         _translate_expression(
             arg,
@@ -639,7 +846,9 @@ def _translate_allowed_func_expression(
             raise _UnsupportedTranslation("Cast() expects one source expression.")
         return sa_cast(args[0], _sqlalchemy_type_for_cast(expr))
     raise _UnsupportedTranslation(
-        f"Unsupported Func {expr.__class__.__name__!r}; allowed: Lower, Upper, Length, Coalesce, Cast."
+        "Unsupported Func "
+        f"{expr.__class__.__name__!r}; allowed: Lower, Upper, Length, Coalesce, Cast, "
+        "Extract*, Trunc*, Now."
     )
 
 
@@ -727,6 +936,15 @@ def _translate_expression(
     if isinstance(expr, RawSQL):
         raise _UnsupportedTranslation(
             "RawSQL is forbidden in SQLAlchemy compiler; use SA(...)."
+        )
+    if isinstance(expr, KeyTransform):
+        return _translate_key_transform_expression(
+            expr,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
         )
     if isinstance(expr, Col):
         return _column_for_lookup(
@@ -854,9 +1072,19 @@ def _translate_lookup(
         connection,
         outer_alias_tables=outer_alias_tables,
     )
+    if (
+        isinstance(lookup.lhs, KeyTransform)
+        and connection.vendor == "postgresql"
+        and name in {"gt", "gte", "lt", "lte"}
+    ):
+        lhs_expr = sa_cast(lhs_expr, sa_types.Numeric())
 
     if name == "exact":
-        return lhs_expr.is_(None) if rhs is None else lhs_expr == rhs
+        if rhs is None:
+            return lhs_expr.is_(None)
+        if isinstance(rhs, bool):
+            return lhs_expr.is_(rhs)
+        return lhs_expr == rhs
     if name == "in":
         if isinstance(lookup.rhs, (Query, Subquery)):
             subquery_stmt = _translate_subquery_expression(
@@ -896,6 +1124,14 @@ def _translate_lookup(
     if name == "isnull":
         return lhs_expr.is_(None) if rhs else lhs_expr.is_not(None)
     if name == "contains":
+        if _is_json_lookup_lhs(lookup):
+            if connection.vendor == "postgresql":
+                return lhs_expr.op("@>")(
+                    sa_cast(literal(json.dumps(rhs)), sa_postgresql.JSONB())
+                )
+            raise _unsupported_backend_capability(
+                "JSON contains lookup is not supported on this backend."
+            )
         rhs = _literal_text_rhs(rhs, name)
         return lhs_expr.like(f"%{rhs}%")
     if name == "icontains":
@@ -936,6 +1172,53 @@ def _translate_lookup(
             outer_alias_tables=outer_alias_tables,
         )
         return lhs_expr.between(start, end)
+    if name == "contained_by":
+        if _is_json_lookup_lhs(lookup):
+            if connection.vendor == "postgresql":
+                return lhs_expr.op("<@")(
+                    sa_cast(literal(json.dumps(rhs)), sa_postgresql.JSONB())
+                )
+            raise _unsupported_backend_capability(
+                "JSON contained_by lookup is not supported on this backend."
+            )
+        raise _unsupported_expression("contained_by lookup is only supported for JSONField.")
+    if name == "has_key":
+        key = str(rhs)
+        if connection.vendor == "postgresql":
+            return lhs_expr.op("?")(key)
+        if connection.vendor == "sqlite":
+            return _json_has_key_sqlite(lhs_expr, key)
+        raise _unsupported_backend_capability(
+            "JSON has_key lookup is not supported on this backend."
+        )
+    if name == "has_keys":
+        if not isinstance(rhs, (list, tuple, set)):
+            raise _UnsupportedTranslation("has_keys lookup rhs must be a sequence.")
+        keys = [str(item) for item in rhs]
+        if connection.vendor == "postgresql":
+            rhs_expr = sa_cast(literal(keys), sa_postgresql.ARRAY(sa_types.Text()))
+            return lhs_expr.op("?&")(rhs_expr)
+        if connection.vendor == "sqlite":
+            if not keys:
+                return literal(True)
+            return and_(*(_json_has_key_sqlite(lhs_expr, key) for key in keys))
+        raise _unsupported_backend_capability(
+            "JSON has_keys lookup is not supported on this backend."
+        )
+    if name == "has_any_keys":
+        if not isinstance(rhs, (list, tuple, set)):
+            raise _UnsupportedTranslation("has_any_keys lookup rhs must be a sequence.")
+        keys = [str(item) for item in rhs]
+        if connection.vendor == "postgresql":
+            rhs_expr = sa_cast(literal(keys), sa_postgresql.ARRAY(sa_types.Text()))
+            return lhs_expr.op("?|")(rhs_expr)
+        if connection.vendor == "sqlite":
+            if not keys:
+                return literal(False)
+            return or_(*(_json_has_key_sqlite(lhs_expr, key) for key in keys))
+        raise _unsupported_backend_capability(
+            "JSON has_any_keys lookup is not supported on this backend."
+        )
     if name == "regex":
         if connection.vendor == "postgresql":
             return lhs_expr.op("~")(rhs)
@@ -958,7 +1241,7 @@ def _translate_where(
     if node is None:
         return None
     if isinstance(node, WhereNode):
-        if node.connector not in {AND, OR}:
+        if node.connector not in {AND, OR, XOR}:
             raise _UnsupportedTranslation(
                 f"Connector {node.connector!r} is not supported."
             )
@@ -976,7 +1259,12 @@ def _translate_where(
         translated_children = [child for child in translated_children if child is not None]
         if not translated_children:
             return None
-        expr = and_(*translated_children) if node.connector == AND else or_(*translated_children)
+        if node.connector == AND:
+            expr = and_(*translated_children)
+        elif node.connector == OR:
+            expr = or_(*translated_children)
+        else:
+            expr = _translate_xor(translated_children)
         return not_(expr) if node.negated else expr
     return _translate_lookup(
         node,
@@ -988,7 +1276,14 @@ def _translate_where(
     )
 
 
-def _translate_order_by(query, alias_tables, base_alias, select_aliases):
+def _translate_order_by(
+    query,
+    alias_tables,
+    base_alias,
+    select_aliases,
+    connection,
+    outer_alias_tables=None,
+):
     order_by = []
     if not query.order_by:
         return order_by
@@ -1010,6 +1305,15 @@ def _translate_order_by(query, alias_tables, base_alias, select_aliases):
             base_expr = base_table.c[field_name]
         elif field_name in select_aliases:
             base_expr = select_aliases[field_name]
+        elif field_name in query.annotations:
+            base_expr = _translate_expression(
+                query.annotations[field_name],
+                alias_tables,
+                base_alias,
+                query,
+                connection,
+                outer_alias_tables=outer_alias_tables,
+            )
         else:
             raise _UnsupportedTranslation(f"Unknown order_by column {field_name!r}.")
         expr = base_expr.desc() if descending else base_expr.asc()
@@ -1306,7 +1610,12 @@ class SQLCompiler(ExtractedSQLCompiler):
             stmt = stmt.distinct()
 
         for order_expr in _translate_order_by(
-            self.query, alias_tables, base_alias, select_aliases
+            self.query,
+            alias_tables,
+            base_alias,
+            select_aliases,
+            self.connection,
+            outer_alias_tables=outer_alias_tables,
         ):
             stmt = stmt.order_by(order_expr)
 

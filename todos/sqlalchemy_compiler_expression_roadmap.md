@@ -141,8 +141,8 @@ Expand the `sadmodels.db.backends.sqlalchemy.compiler` translation surface in co
 ---
 
 ## Status Checklist
-- [ ] Track A complete (Predicate/Filter Surface)
-- [ ] Track B complete (Scalar/Annotation Expressions)
+- [x] Track A complete (Predicate/Filter Surface)
+- [x] Track B complete (Scalar/Annotation Expressions)
 - [x] Track C complete (Aggregate and Grouping)
 - [x] Track D complete (Query Shape Expansion)
 - [x] Track E complete (Write Path Expression Expansion)

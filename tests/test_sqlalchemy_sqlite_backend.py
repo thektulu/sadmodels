@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 import pytest
 from sqlalchemy import func
 
@@ -87,6 +89,17 @@ class SAUpsertItem(models.Model):
         namespace = "sadmodels_sqlalchemy_tests"
 
 
+class SAFeatureItem(models.Model):
+    name = models.CharField(max_length=80)
+    enabled = models.BooleanField(default=False)
+    occurred_on = models.DateField()
+    occurred_time = models.TimeField()
+    payload = models.JSONField(default=dict)
+
+    class Meta:
+        namespace = "sadmodels_sqlalchemy_tests"
+
+
 @pytest.fixture(scope="module", autouse=True)
 def runtime():
     _configure_runtime()
@@ -103,8 +116,10 @@ def schema():
         schema_editor.create_model(SABook)
         schema_editor.create_model(SABookTag)
         schema_editor.create_model(SAUpsertItem)
+        schema_editor.create_model(SAFeatureItem)
     yield
     with connection.schema_editor() as schema_editor:
+        schema_editor.delete_model(SAFeatureItem)
         schema_editor.delete_model(SAUpsertItem)
         schema_editor.delete_model(SABookTag)
         schema_editor.delete_model(SABook)
@@ -119,6 +134,7 @@ def schema():
 def clean_table():
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
+        cursor.execute(f"DELETE FROM {qn(SAFeatureItem._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SAUpsertItem._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SABookTag._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(SABook._meta.db_table)}")
@@ -600,3 +616,122 @@ def test_insert_defaults_expressions_and_conflict_modes():
     )
     assert SAUpsertItem.objects.get(code="base").quantity == 21
     assert SAUpsertItem.objects.get(code="base").note == "updated"
+
+
+def test_boolean_xor_datetime_and_json_paths_on_sqlite():
+    SAFeatureItem.objects.create(
+        name="alpha",
+        enabled=True,
+        occurred_on=date(2024, 1, 2),
+        occurred_time=datetime(2024, 1, 2, 8, 15, 5).time(),
+        payload={"kind": "alpha", "count": 2, "nested": {"flag": "yes"}},
+    )
+    SAFeatureItem.objects.create(
+        name="beta",
+        enabled=False,
+        occurred_on=date(2024, 2, 3),
+        occurred_time=datetime(2024, 2, 3, 9, 10, 0).time(),
+        payload={"kind": "beta", "count": 1, "nested": {"flag": "no"}},
+    )
+    SAFeatureItem.objects.create(
+        name="gamma",
+        enabled=True,
+        occurred_on=date(2023, 12, 30),
+        occurred_time=datetime(2023, 12, 30, 22, 0, 0).time(),
+        payload={"kind": "g", "count": 5, "nested": {"flag": "yes"}},
+    )
+
+    xor_names = list(
+        SAFeatureItem.objects.filter(
+            models.Q(enabled=True) ^ models.Q(name__startswith="a")
+        )
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert xor_names == ["gamma"]
+
+    dt_rows = list(
+        SAFeatureItem.objects.annotate(
+            year=models.functions.ExtractYear("occurred_on"),
+            month=models.functions.ExtractMonth("occurred_on"),
+            day=models.functions.ExtractDay("occurred_on"),
+            hour=models.functions.ExtractHour("occurred_time"),
+            month_start=models.functions.TruncMonth("occurred_on"),
+        )
+        .order_by("name")
+        .values_list("name", "year", "month", "day", "hour", "month_start")
+    )
+    assert dt_rows[0][1:4] == (2024, 1, 2)
+    assert dt_rows[0][4] == 8
+    assert dt_rows[0][5] == date(2024, 1, 1)
+    assert dt_rows[1][1:4] == (2024, 2, 3)
+    assert dt_rows[2][1:4] == (2023, 12, 30)
+
+    assert list(
+        SAFeatureItem.objects.filter(occurred_on__year=2024)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta"]
+    assert list(
+        SAFeatureItem.objects.filter(occurred_time__hour=8)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha"]
+
+    assert list(
+        SAFeatureItem.objects.filter(payload__kind__icontains="AL")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha"]
+    assert list(
+        SAFeatureItem.objects.filter(payload__count__gte=2)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "gamma"]
+    assert list(
+        SAFeatureItem.objects.filter(payload__has_key="kind")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+    assert list(
+        SAFeatureItem.objects.filter(payload__has_keys=["kind", "count"])
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+    assert list(
+        SAFeatureItem.objects.filter(payload__has_any_keys=["missing", "nested"])
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+
+    with pytest.raises(NotImplementedError, match="JSON contains lookup is not supported"):
+        list(SAFeatureItem.objects.filter(payload__contains={"kind": "alpha"}))
+
+
+def test_case_order_by_annotation():
+    SAFeatureItem.objects.create(
+        name="low",
+        enabled=False,
+        occurred_on=date(2024, 1, 1),
+        occurred_time=datetime(2024, 1, 1, 0, 0, 0).time(),
+        payload={"kind": "x", "count": 1},
+    )
+    SAFeatureItem.objects.create(
+        name="high",
+        enabled=True,
+        occurred_on=date(2024, 1, 1),
+        occurred_time=datetime(2024, 1, 1, 0, 0, 1).time(),
+        payload={"kind": "x", "count": 9},
+    )
+    ranked = list(
+        SAFeatureItem.objects.annotate(
+            rank=models.Case(
+                models.When(enabled=True, then=models.Value(1)),
+                default=models.Value(2),
+                output_field=models.IntegerField(),
+            )
+        )
+        .order_by("rank", "name")
+        .values_list("name", flat=True)
+    )
+    assert ranked == ["high", "low"]

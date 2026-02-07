@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from datetime import date, datetime
 from urllib.parse import urlparse
 
 import pytest
@@ -17,6 +18,7 @@ POSTGRES_URI = os.getenv(POSTGRES_URI_ENV, "").strip()
 _PG_MODEL = None
 _PG_LOG_MODEL = None
 _PG_UPSERT_MODEL = None
+_PG_FEATURE_MODEL = None
 _PG_REL_MODELS = None
 
 
@@ -105,6 +107,25 @@ def _get_pg_upsert_model():
     return _PG_UPSERT_MODEL
 
 
+def _get_pg_feature_model():
+    global _PG_FEATURE_MODEL
+    if _PG_FEATURE_MODEL is not None:
+        return _PG_FEATURE_MODEL
+
+    class PGFeatureItem(models.Model):
+        name = models.CharField(max_length=80)
+        enabled = models.BooleanField(default=False)
+        occurred_on = models.DateField()
+        occurred_time = models.TimeField()
+        payload = models.JSONField(default=dict)
+
+        class Meta:
+            namespace = "sadmodels_pg_tests"
+
+    _PG_FEATURE_MODEL = PGFeatureItem
+    return _PG_FEATURE_MODEL
+
+
 def _get_pg_rel_models():
     global _PG_REL_MODELS
     if _PG_REL_MODELS is not None:
@@ -160,17 +181,20 @@ def schema(runtime):
     model_cls = _get_pg_model()
     log_model = _get_pg_log_model()
     upsert_model = _get_pg_upsert_model()
+    feature_model = _get_pg_feature_model()
     rel_models = _get_pg_rel_models()
     with connection.schema_editor() as schema_editor:
         schema_editor.create_model(model_cls)
         schema_editor.create_model(log_model)
         schema_editor.create_model(upsert_model)
+        schema_editor.create_model(feature_model)
         for model in rel_models:
             schema_editor.create_model(model)
     yield
     with connection.schema_editor() as schema_editor:
         for model in reversed(rel_models):
             schema_editor.delete_model(model)
+        schema_editor.delete_model(feature_model)
         schema_editor.delete_model(upsert_model)
         schema_editor.delete_model(log_model)
         schema_editor.delete_model(model_cls)
@@ -181,6 +205,7 @@ def clean_table(runtime):
     pg_item = _get_pg_model()
     pg_item_log = _get_pg_log_model()
     pg_upsert = _get_pg_upsert_model()
+    pg_feature = _get_pg_feature_model()
     pg_author, pg_profile, pg_tag, pg_book, pg_booktag = _get_pg_rel_models()
     qn = connection.ops.quote_name
     with connection.cursor() as cursor:
@@ -191,6 +216,7 @@ def clean_table(runtime):
         cursor.execute(f"DELETE FROM {qn(pg_author._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_item_log._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_upsert._meta.db_table)}")
+        cursor.execute(f"DELETE FROM {qn(pg_feature._meta.db_table)}")
         cursor.execute(f"DELETE FROM {qn(pg_item._meta.db_table)}")
 
 
@@ -607,3 +633,128 @@ def test_sqlalchemy_postgres_insert_defaults_expressions_and_conflict_modes():
     )
     assert pg_upsert.objects.get(code="base").quantity == 21
     assert pg_upsert.objects.get(code="base").note == "updated"
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_boolean_xor_datetime_and_json_paths():
+    pg_feature = _get_pg_feature_model()
+    pg_feature.objects.create(
+        name="alpha",
+        enabled=True,
+        occurred_on=date(2024, 1, 2),
+        occurred_time=datetime(2024, 1, 2, 8, 15, 5).time(),
+        payload={"kind": "alpha", "count": 2, "nested": {"flag": "yes"}},
+    )
+    pg_feature.objects.create(
+        name="beta",
+        enabled=False,
+        occurred_on=date(2024, 2, 3),
+        occurred_time=datetime(2024, 2, 3, 9, 10, 0).time(),
+        payload={"kind": "beta", "count": 1, "nested": {"flag": "no"}},
+    )
+    pg_feature.objects.create(
+        name="gamma",
+        enabled=True,
+        occurred_on=date(2023, 12, 30),
+        occurred_time=datetime(2023, 12, 30, 22, 0, 0).time(),
+        payload={"kind": "g", "count": 5, "nested": {"flag": "yes"}},
+    )
+
+    xor_names = list(
+        pg_feature.objects.filter(
+            models.Q(enabled=True) ^ models.Q(name__startswith="a")
+        )
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    assert xor_names == ["gamma"]
+
+    rows = list(
+        pg_feature.objects.annotate(
+            year=models.functions.ExtractYear("occurred_on"),
+            month=models.functions.ExtractMonth("occurred_on"),
+            day=models.functions.ExtractDay("occurred_on"),
+            hour=models.functions.ExtractHour("occurred_time"),
+            month_start=models.functions.TruncMonth("occurred_on"),
+        )
+        .order_by("name")
+        .values_list("name", "year", "month", "day", "hour", "month_start")
+    )
+    assert rows[0][1:4] == (2024, 1, 2)
+    assert rows[0][4] == 8
+    assert rows[0][5] == date(2024, 1, 1)
+    assert rows[1][1:4] == (2024, 2, 3)
+    assert rows[2][1:4] == (2023, 12, 30)
+
+    assert list(
+        pg_feature.objects.filter(occurred_on__year=2024)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta"]
+    assert list(
+        pg_feature.objects.filter(occurred_time__hour=8)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha"]
+
+    assert list(
+        pg_feature.objects.filter(payload__kind__icontains="AL")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha"]
+    assert list(
+        pg_feature.objects.filter(payload__count__gte=2)
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "gamma"]
+    assert list(
+        pg_feature.objects.filter(payload__has_key="kind")
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+    assert list(
+        pg_feature.objects.filter(payload__has_keys=["kind", "count"])
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+    assert list(
+        pg_feature.objects.filter(payload__has_any_keys=["missing", "nested"])
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha", "beta", "gamma"]
+    assert list(
+        pg_feature.objects.filter(payload__contains={"kind": "alpha"})
+        .order_by("name")
+        .values_list("name", flat=True)
+    ) == ["alpha"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_case_order_by_annotation():
+    pg_feature = _get_pg_feature_model()
+    pg_feature.objects.create(
+        name="low",
+        enabled=False,
+        occurred_on=date(2024, 1, 1),
+        occurred_time=datetime(2024, 1, 1, 0, 0, 0).time(),
+        payload={"kind": "x", "count": 1},
+    )
+    pg_feature.objects.create(
+        name="high",
+        enabled=True,
+        occurred_on=date(2024, 1, 1),
+        occurred_time=datetime(2024, 1, 1, 0, 0, 1).time(),
+        payload={"kind": "x", "count": 9},
+    )
+    ranked = list(
+        pg_feature.objects.annotate(
+            rank=models.Case(
+                models.When(enabled=True, then=models.Value(1)),
+                default=models.Value(2),
+                output_field=models.IntegerField(),
+            )
+        )
+        .order_by("rank", "name")
+        .values_list("name", flat=True)
+    )
+    assert ranked == ["high", "low"]
