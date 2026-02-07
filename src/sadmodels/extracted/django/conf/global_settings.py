@@ -211,8 +211,8 @@ EMAIL_SSL_CERTFILE = None
 EMAIL_SSL_KEYFILE = None
 EMAIL_TIMEOUT = None
 
-# List of strings representing installed apps.
-INSTALLED_APPS = []
+# List of strings representing installed namespaces.
+INSTALLED_NAMESPACES = []
 
 TEMPLATES = []
 
@@ -452,7 +452,7 @@ USE_X_FORWARDED_PORT = False
 # actual WSGI application object.
 WSGI_APPLICATION = None
 
-# If your Django app is behind a proxy that sets a header to specify secure
+# If your Django namespace is behind a proxy that sets a header to specify secure
 # connections, AND that proxy ensures that user-submitted headers with the
 # same name are ignored (so that people can't spoof it), set this value to
 # a tuple of (header_name, header_value). For any requests that come in with
@@ -607,8 +607,8 @@ DEFAULT_EXCEPTION_REPORTER_FILTER = "django.views.debug.SafeExceptionReporterFil
 # The name of the class to use to run the test suite
 TEST_RUNNER = "django.test.runner.DiscoverRunner"
 
-# Apps that don't need to be serialized at test database creation time
-# (only apps with migrations are to start with)
+# Namespaces that don't need to be serialized at test database creation time
+# (only namespaces with migrations are to start with)
 TEST_NON_SERIALIZED_APPS = []
 
 ############
@@ -637,7 +637,7 @@ STATICFILES_FINDERS = [
 # MIGRATIONS #
 ##############
 
-# Migration module overrides for apps, by app label.
+# Migration module overrides for namespaces, by namespace label.
 MIGRATION_MODULES = {}
 
 #################

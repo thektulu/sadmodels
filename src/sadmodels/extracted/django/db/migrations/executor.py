@@ -1,4 +1,4 @@
-from sadmodels.extracted.django.apps.registry import apps as global_apps
+from sadmodels.extracted.django.namespaces.registry import namespaces as global_apps
 from sadmodels.extracted.django.db import migrations, router
 
 from .exceptions import InvalidMigrationPlan
@@ -30,7 +30,7 @@ class MigrationExecutor:
         else:
             applied = dict(self.loader.applied_migrations)
         for target in targets:
-            # If the target is (app_label, None), that means unmigrate
+            # If the target is (namespace, None), that means unmigrate
             # everything
             if target[1] is None:
                 for root in self.loader.graph.root_nodes():
@@ -52,15 +52,15 @@ class MigrationExecutor:
             # otherwise do forwards mode.
             elif target in applied:
                 # Don't migrate backwards all the way to the target node (that
-                # may roll back dependencies in other apps that don't need to
+                # may roll back dependencies in other namespaces that don't need to
                 # be rolled back); instead roll back through target's immediate
-                # child(ren) in the same app, and no further.
-                next_in_app = sorted(
+                # child(ren) in the same namespace, and no further.
+                next_in_namespace = sorted(
                     n
                     for n in self.loader.graph.node_map[target].children
                     if n[0] == target[0]
                 )
-                for node in next_in_app:
+                for node in next_in_namespace:
                     for migration in self.loader.graph.backwards_plan(node):
                         if migration in applied:
                             plan.append((self.loader.graph.nodes[migration], True))
@@ -77,7 +77,7 @@ class MigrationExecutor:
         Create a project state including all the applications without
         migrations and applied migrations if with_applied_migrations=True.
         """
-        state = ProjectState(real_apps=self.loader.unmigrated_apps)
+        state = ProjectState(real_namespaces=self.loader.unmigrated_namespaces)
         if with_applied_migrations:
             # Create the forwards plan Django would follow on an empty database
             full_plan = self.migration_plan(
@@ -160,10 +160,10 @@ class MigrationExecutor:
                 # process.
                 break
             if migration in migrations_to_run:
-                if "apps" not in state.__dict__:
+                if "namespaces" not in state.__dict__:
                     if self.progress_callback:
                         self.progress_callback("render_start")
-                    state.apps  # Render all -- performance critical
+                    state.namespaces  # Render all -- performance critical
                     if self.progress_callback:
                         self.progress_callback("render_success")
                 state = self.apply_migration(
@@ -202,8 +202,8 @@ class MigrationExecutor:
                 # process.
                 break
             if migration in migrations_to_run:
-                if "apps" not in state.__dict__:
-                    state.apps  # Render all -- performance critical
+                if "namespaces" not in state.__dict__:
+                    state.namespaces  # Render all -- performance critical
                 # The state before this migration
                 states[migration] = state
                 # The old state keeps as-is, we continue with the new state
@@ -226,9 +226,9 @@ class MigrationExecutor:
         # remaining applied migrations.
         last_unapplied_migration = plan[-1][0]
         state = states[last_unapplied_migration]
-        # Avoid mutating state with apps rendered as it's an expensive
+        # Avoid mutating state with namespaces rendered as it's an expensive
         # operation.
-        del state.apps
+        del state.namespaces
         for index, (migration, _) in enumerate(full_plan):
             if migration == last_unapplied_migration:
                 for migration, _ in full_plan[index:]:
@@ -256,25 +256,25 @@ class MigrationExecutor:
                 ) as schema_editor:
                     state = migration.apply(state, schema_editor)
                     if not schema_editor.deferred_sql:
-                        self.record_migration(migration.app_label, migration.name)
+                        self.record_migration(migration.namespace, migration.name)
                         migration_recorded = True
         if not migration_recorded:
-            self.record_migration(migration.app_label, migration.name)
+            self.record_migration(migration.namespace, migration.name)
         # Report progress
         if self.progress_callback:
             self.progress_callback("apply_success", migration, fake)
         return state
 
-    def record_migration(self, app_label, name, forward=True):
-        migration = self.loader.disk_migrations.get((app_label, name))
+    def record_migration(self, namespace, name, forward=True):
+        migration = self.loader.disk_migrations.get((namespace, name))
         # For replacement migrations, record individual statuses
         if migration and migration.replaces:
-            for replaced_app_label, replaced_name in migration.replaces:
-                self.record_migration(replaced_app_label, replaced_name, forward)
+            for replaced_namespace, replaced_name in migration.replaces:
+                self.record_migration(replaced_namespace, replaced_name, forward)
         if forward:
-            self.recorder.record_applied(app_label, name)
+            self.recorder.record_applied(namespace, name)
         else:
-            self.recorder.record_unapplied(app_label, name)
+            self.recorder.record_unapplied(namespace, name)
 
     def unapply_migration(self, state, migration, fake=False):
         """Run a migration backwards."""
@@ -285,7 +285,7 @@ class MigrationExecutor:
                 atomic=migration.atomic
             ) as schema_editor:
                 state = migration.unapply(state, schema_editor)
-        self.record_migration(migration.app_label, migration.name, forward=False)
+        self.record_migration(migration.namespace, migration.name, forward=False)
         # Report progress
         if self.progress_callback:
             self.progress_callback("unapply_success", migration, fake)
@@ -324,14 +324,14 @@ class MigrationExecutor:
                 or not model._meta.managed
                 or not router.allow_migrate(
                     self.connection.alias,
-                    migration.app_label,
+                    migration.namespace,
                     model_name=model._meta.model_name,
                 )
             )
 
         if migration.initial is None:
-            # Bail if the migration isn't the first one in its app
-            if any(app == migration.app_label for app, name in migration.dependencies):
+            # Bail if the migration isn't the first one in its namespace
+            if any(namespace == migration.namespace for namespace, name in migration.dependencies):
                 return False, project_state
         elif migration.initial is False:
             # Bail if it's NOT an initial migration
@@ -339,11 +339,11 @@ class MigrationExecutor:
 
         if project_state is None:
             after_state = self.loader.project_state(
-                (migration.app_label, migration.name), at_end=True
+                (migration.namespace, migration.name), at_end=True
             )
         else:
             after_state = migration.mutate_state(project_state)
-        apps = after_state.apps
+        namespaces = after_state.namespaces
         found_create_model_migration = False
         found_add_field_migration = False
         fold_identifier_case = self.connection.features.ignores_table_name_case
@@ -358,10 +358,10 @@ class MigrationExecutor:
         # Make sure all create model and add field operations are done
         for operation in migration.operations:
             if isinstance(operation, migrations.CreateModel):
-                model = apps.get_model(migration.app_label, operation.name)
+                model = namespaces.get_model(migration.namespace, operation.name)
                 if model._meta.swapped:
                     # We have to fetch the model to test with from the
-                    # main app cache, as it's not a direct dependency.
+                    # main namespace cache, as it's not a direct dependency.
                     model = global_apps.get_model(model._meta.swapped)
                 if should_skip_detecting_model(migration, model):
                     continue
@@ -372,10 +372,10 @@ class MigrationExecutor:
                     return False, project_state
                 found_create_model_migration = True
             elif isinstance(operation, migrations.AddField):
-                model = apps.get_model(migration.app_label, operation.model_name)
+                model = namespaces.get_model(migration.namespace, operation.model_name)
                 if model._meta.swapped:
                     # We have to fetch the model to test with from the
-                    # main app cache, as it's not a direct dependency.
+                    # main namespace cache, as it's not a direct dependency.
                     model = global_apps.get_model(model._meta.swapped)
                 if should_skip_detecting_model(migration, model):
                     continue

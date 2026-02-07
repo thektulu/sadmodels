@@ -8,7 +8,7 @@ from base64 import b64decode, b64encode
 from collections.abc import Iterable
 from functools import partialmethod, total_ordering
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core import checks, exceptions, validators
 from sadmodels.extracted.django.db import connection, connections, router
@@ -84,8 +84,8 @@ class NOT_PROVIDED:
 BLANK_CHOICE_DASH = [("", "---------")]
 
 
-def _load_field(app_label, model_name, field_name):
-    return apps.get_model(app_label, model_name)._meta.get_field(field_name)
+def _load_field(namespace, model_name, field_name):
+    return namespaces.get_model(namespace, model_name)._meta.get_field(field_name)
 
 
 # A guide to Field parameters:
@@ -244,7 +244,7 @@ class Field(RegisterLookupMixin):
 
     def __str__(self):
         """
-        Return "app_label.model_label.field_name" for fields attached to
+        Return "namespace.model_label.field_name" for fields attached to
         models.
         """
         if not hasattr(self, "model"):
@@ -692,8 +692,8 @@ class Field(RegisterLookupMixin):
                 return not hasattr(self, "model")  # Order no-model fields first
             else:
                 # creation_counter's are equal, compare only models.
-                return (self.model._meta.app_label, self.model._meta.model_name) < (
-                    other.model._meta.app_label,
+                return (self.model._meta.namespace, self.model._meta.model_name) < (
+                    other.model._meta.namespace,
                     other.model._meta.model_name,
                 )
         return NotImplemented
@@ -723,7 +723,7 @@ class Field(RegisterLookupMixin):
     def __reduce__(self):
         """
         Pickling should return the model._meta.fields instance of the field,
-        not a new copy of that field. So, use the app registry to load the
+        not a new copy of that field. So, use the namespace registry to load the
         model and then the field back.
         """
         if not hasattr(self, "model"):
@@ -738,7 +738,7 @@ class Field(RegisterLookupMixin):
             state.pop("_get_default", None)
             return _empty, (self.__class__,), state
         return _load_field, (
-            self.model._meta.app_label,
+            self.model._meta.namespace,
             self.model._meta.object_name,
             self.name,
         )

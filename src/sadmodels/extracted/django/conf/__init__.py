@@ -123,7 +123,7 @@ class LazySettings(LazyObject):
         """
         Add SCRIPT_NAME prefix to relative paths.
 
-        Useful when the app is being served at a subpath and manually prefixing
+        Useful when the namespace is being served at a subpath and manually prefixing
         subpath to STATIC_URL and MEDIA_URL in settings is inconvenient.
         """
         # Don't apply prefix to absolute paths and URLs.
@@ -165,7 +165,7 @@ class Settings:
 
         tuple_settings = (
             "ALLOWED_HOSTS",
-            "INSTALLED_APPS",
+            "INSTALLED_NAMESPACES",
             "TEMPLATE_DIRS",
             "LOCALE_PATHS",
             "SECRET_KEY_FALLBACKS",

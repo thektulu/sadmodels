@@ -8,10 +8,10 @@ __version__ = get_version(VERSION)
 def setup(set_prefix=True):
     """
     Configure the settings (this happens as a side effect of accessing the
-    first setting), configure logging and populate the app registry.
+    first setting), configure logging and populate the namespace registry.
     Set the thread-local urlresolvers script prefix if `set_prefix` is True.
     """
-    from sadmodels.extracted.django.apps import apps
+    from sadmodels.extracted.django.namespaces import namespaces
     from sadmodels.extracted.django.conf import settings
     try:
         from sadmodels.extracted.django.utils.log import configure_logging
@@ -30,4 +30,4 @@ def setup(set_prefix=True):
         set_script_prefix(
             "/" if settings.FORCE_SCRIPT_NAME is None else settings.FORCE_SCRIPT_NAME
         )
-    apps.populate(settings.INSTALLED_APPS)
+    namespaces.populate(settings.INSTALLED_NAMESPACES)

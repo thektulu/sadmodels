@@ -7,7 +7,7 @@ from sadmodels.extracted.django.db import connection, models
 
 if not settings.configured:
     settings.configure(
-        INSTALLED_APPS=[],
+        INSTALLED_NAMESPACES=[],
         DATABASES={
             "default": {
                 "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
@@ -23,7 +23,7 @@ class Author(models.Model):
     name = models.CharField(max_length=120)
 
     class Meta:
-        app_label = "sadmodels_tests"
+        namespace = "sadmodels_tests"
 
 
 class Book(models.Model):
@@ -32,7 +32,7 @@ class Book(models.Model):
     pages = models.IntegerField(default=0)
 
     class Meta:
-        app_label = "sadmodels_tests"
+        namespace = "sadmodels_tests"
 
 
 @pytest.fixture(scope="module", autouse=True)

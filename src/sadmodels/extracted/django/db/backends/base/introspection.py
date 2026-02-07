@@ -90,20 +90,20 @@ class BaseDatabaseIntrospection:
         )
 
     def get_migratable_models(self):
-        from sadmodels.extracted.django.apps import apps
+        from sadmodels.extracted.django.namespaces import namespaces
         from sadmodels.extracted.django.db import router
 
         return (
             model
-            for app_config in apps.get_app_configs()
-            for model in router.get_migratable_models(app_config, self.connection.alias)
+            for namespace_config in namespaces.get_namespace_configs()
+            for model in router.get_migratable_models(namespace_config, self.connection.alias)
             if model._meta.can_migrate(self.connection)
         )
 
     def django_table_names(self, only_existing=False, include_views=True):
         """
         Return a list of all table names that have associated Django models and
-        are in INSTALLED_APPS.
+        are in INSTALLED_NAMESPACES.
 
         If only_existing is True, include only the tables in the database.
         """
@@ -140,7 +140,7 @@ class BaseDatabaseIntrospection:
     def sequence_list(self):
         """
         Return a list of information about all DB sequences for all models in
-        all apps.
+        all namespaces.
         """
         sequence_list = []
         with self.connection.cursor() as cursor:

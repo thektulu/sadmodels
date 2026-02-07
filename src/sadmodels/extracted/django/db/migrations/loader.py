@@ -2,7 +2,7 @@ import pkgutil
 import sys
 from importlib import import_module, reload
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.management import CommandError
 from sadmodels.extracted.django.db.migrations.graph import MigrationGraph
@@ -23,7 +23,7 @@ class MigrationLoader:
     Load migration files from disk and their status from the database.
 
     Migration files are expected to live in the "migrations" directory of
-    an app. Their names are entirely unimportant from a code perspective,
+    an namespace. Their names are entirely unimportant from a code perspective,
     but will probably follow the 1234_name.py convention.
 
     On initialization, this class will scan those directories, and open and
@@ -59,28 +59,28 @@ class MigrationLoader:
             self.build_graph()
 
     @classmethod
-    def migrations_module(cls, app_label):
+    def migrations_module(cls, namespace):
         """
-        Return the path to the migrations module for the specified app_label
+        Return the path to the migrations module for the specified namespace
         and a boolean indicating if the module is specified in
         settings.MIGRATION_MODULE.
         """
-        if app_label in settings.MIGRATION_MODULES:
-            return settings.MIGRATION_MODULES[app_label], True
+        if namespace in settings.MIGRATION_MODULES:
+            return settings.MIGRATION_MODULES[namespace], True
         else:
-            app_package_name = apps.get_app_config(app_label).name
-            return "%s.%s" % (app_package_name, MIGRATIONS_MODULE_NAME), False
+            namespace_package_name = namespaces.get_namespace_config(namespace).name
+            return "%s.%s" % (namespace_package_name, MIGRATIONS_MODULE_NAME), False
 
     def load_disk(self):
-        """Load the migrations from all INSTALLED_APPS from disk."""
+        """Load the migrations from all INSTALLED_NAMESPACES from disk."""
         self.disk_migrations = {}
-        self.unmigrated_apps = set()
-        self.migrated_apps = set()
-        for app_config in apps.get_app_configs():
+        self.unmigrated_namespaces = set()
+        self.migrated_namespaces = set()
+        for namespace_config in namespaces.get_namespace_configs():
             # Get the migrations module directory
-            module_name, explicit = self.migrations_module(app_config.label)
+            module_name, explicit = self.migrations_module(namespace_config.label)
             if module_name is None:
-                self.unmigrated_apps.add(app_config.label)
+                self.unmigrated_namespaces.add(namespace_config.label)
                 continue
             was_loaded = module_name in sys.modules
             try:
@@ -89,13 +89,13 @@ class MigrationLoader:
                 if (explicit and self.ignore_no_migrations) or (
                     not explicit and MIGRATIONS_MODULE_NAME in e.name.split(".")
                 ):
-                    self.unmigrated_apps.add(app_config.label)
+                    self.unmigrated_namespaces.add(namespace_config.label)
                     continue
                 raise
             else:
                 # Module is not a package (e.g. migrations.py).
                 if not hasattr(module, "__path__"):
-                    self.unmigrated_apps.add(app_config.label)
+                    self.unmigrated_namespaces.add(namespace_config.label)
                     continue
                 # Empty directories are namespaces. Namespace packages have no
                 # __file__ and don't use a list for __path__. See
@@ -103,12 +103,12 @@ class MigrationLoader:
                 if getattr(module, "__file__", None) is None and not isinstance(
                     module.__path__, list
                 ):
-                    self.unmigrated_apps.add(app_config.label)
+                    self.unmigrated_namespaces.add(namespace_config.label)
                     continue
                 # Force a reload if it's already loaded (tests need this)
                 if was_loaded:
                     reload(module)
-            self.migrated_apps.add(app_config.label)
+            self.migrated_namespaces.add(namespace_config.label)
             migration_names = [
                 name
                 for _, name, is_pkg in pkgutil.iter_modules(module.__path__)
@@ -129,61 +129,61 @@ class MigrationLoader:
                         raise
                 if not hasattr(migration_module, "Migration"):
                     raise BadMigrationError(
-                        "Migration %s in app %s has no Migration class"
-                        % (migration_name, app_config.label)
+                        "Migration %s in namespace %s has no Migration class"
+                        % (migration_name, namespace_config.label)
                     )
-                self.disk_migrations[app_config.label, migration_name] = (
+                self.disk_migrations[namespace_config.label, migration_name] = (
                     migration_module.Migration(
                         migration_name,
-                        app_config.label,
+                        namespace_config.label,
                     )
                 )
 
-    def get_migration(self, app_label, name_prefix):
+    def get_migration(self, namespace, name_prefix):
         """Return the named migration or raise NodeNotFoundError."""
-        return self.graph.nodes[app_label, name_prefix]
+        return self.graph.nodes[namespace, name_prefix]
 
-    def get_migration_by_prefix(self, app_label, name_prefix):
+    def get_migration_by_prefix(self, namespace, name_prefix):
         """
-        Return the migration(s) which match the given app label and
+        Return the migration(s) which match the given namespace label and
         name_prefix.
         """
         # Do the search
         results = []
-        for migration_app_label, migration_name in self.disk_migrations:
-            if migration_app_label == app_label and migration_name.startswith(
+        for migration_namespace, migration_name in self.disk_migrations:
+            if migration_namespace == namespace and migration_name.startswith(
                 name_prefix
             ):
-                results.append((migration_app_label, migration_name))
+                results.append((migration_namespace, migration_name))
         if len(results) > 1:
             raise AmbiguityError(
                 "There is more than one migration for '%s' with the prefix '%s'"
-                % (app_label, name_prefix)
+                % (namespace, name_prefix)
             )
         elif not results:
             raise KeyError(
-                f"There is no migration for '{app_label}' with the prefix "
+                f"There is no migration for '{namespace}' with the prefix "
                 f"'{name_prefix}'"
             )
         else:
             return self.disk_migrations[results[0]]
 
-    def check_key(self, key, current_app):
+    def check_key(self, key, current_namespace):
         if (key[1] != "__first__" and key[1] != "__latest__") or key in self.graph:
             return key
         # Special-case __first__, which means "the first migration" for
-        # migrated apps, and is ignored for unmigrated apps. It allows
-        # makemigrations to declare dependencies on apps before they even have
+        # migrated namespaces, and is ignored for unmigrated namespaces. It allows
+        # makemigrations to declare dependencies on namespaces before they even have
         # migrations.
-        if key[0] == current_app:
-            # Ignore __first__ references to the same app (#22325)
+        if key[0] == current_namespace:
+            # Ignore __first__ references to the same namespace (#22325)
             return
-        if key[0] in self.unmigrated_apps:
-            # This app isn't migrated, but something depends on it.
+        if key[0] in self.unmigrated_namespaces:
+            # This namespace isn't migrated, but something depends on it.
             # The models will get auto-added into the state, though
             # so we're fine.
             return
-        if key[0] in self.migrated_apps:
+        if key[0] in self.migrated_namespaces:
             try:
                 if key[1] == "__first__":
                     return self.graph.root_nodes(key[0])[0]
@@ -194,9 +194,9 @@ class MigrationLoader:
                     return None
                 else:
                     raise ValueError(
-                        "Dependency on app with no migrations: %s" % key[0]
+                        "Dependency on namespace with no migrations: %s" % key[0]
                     )
-        raise ValueError("Dependency on unknown app: %s" % key[0])
+        raise ValueError("Dependency on unknown namespace: %s" % key[0])
 
     def add_internal_dependencies(self, key, migration):
         """
@@ -204,7 +204,7 @@ class MigrationLoader:
         dependencies find the correct root node.
         """
         for parent in migration.dependencies:
-            # Ignore __first__ references to the same app.
+            # Ignore __first__ references to the same namespace.
             if parent[0] == key[0] and parent[1] != "__first__":
                 self.graph.add_dependency(migration, key, parent, skip_validation=True)
 
@@ -297,7 +297,7 @@ class MigrationLoader:
             if migration.replaces:
                 self.replacements[key] = migration
         for key, migration in self.disk_migrations.items():
-            # Internal (same app) dependencies.
+            # Internal (same namespace) dependencies.
             self.add_internal_dependencies(key, migration)
         # Add external dependencies now that the internal ones have been
         # resolved.
@@ -385,18 +385,18 @@ class MigrationLoader:
 
     def detect_conflicts(self):
         """
-        Look through the loaded graph and detect any conflicts - apps
-        with more than one leaf migration. Return a dict of the app labels
+        Look through the loaded graph and detect any conflicts - namespaces
+        with more than one leaf migration. Return a dict of the namespace labels
         that conflict with the migration names that conflict.
         """
-        seen_apps = {}
-        conflicting_apps = set()
-        for app_label, migration_name in self.graph.leaf_nodes():
-            if app_label in seen_apps:
-                conflicting_apps.add(app_label)
-            seen_apps.setdefault(app_label, set()).add(migration_name)
+        seen_namespaces = {}
+        conflicting_namespaces = set()
+        for namespace, migration_name in self.graph.leaf_nodes():
+            if namespace in seen_namespaces:
+                conflicting_namespaces.add(namespace)
+            seen_namespaces.setdefault(namespace, set()).add(migration_name)
         return {
-            app_label: sorted(seen_apps[app_label]) for app_label in conflicting_apps
+            namespace: sorted(seen_namespaces[namespace]) for namespace in conflicting_namespaces
         }
 
     def project_state(self, nodes=None, at_end=True):
@@ -407,7 +407,7 @@ class MigrationLoader:
         See graph.make_state() for the meaning of "nodes" and "at_end".
         """
         return self.graph.make_state(
-            nodes=nodes, at_end=at_end, real_apps=self.unmigrated_apps
+            nodes=nodes, at_end=at_end, real_namespaces=self.unmigrated_namespaces
         )
 
     def collect_sql(self, plan):
@@ -423,7 +423,7 @@ class MigrationLoader:
             ) as schema_editor:
                 if state is None:
                     state = self.project_state(
-                        (migration.app_label, migration.name), at_end=False
+                        (migration.namespace, migration.name), at_end=False
                     )
                 if not backwards:
                     state = migration.apply(state, schema_editor, collect_sql=True)

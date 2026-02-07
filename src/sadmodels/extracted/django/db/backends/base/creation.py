@@ -3,7 +3,7 @@ import sys
 import warnings
 from io import StringIO
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.db import router
 from sadmodels.extracted.django.db.transaction import atomic
@@ -79,10 +79,10 @@ class BaseDatabaseCreation:
 
         try:
             if self.connection.settings_dict["TEST"]["MIGRATE"] is False:
-                # Disable migrations for all apps.
+                # Disable migrations for all namespaces.
                 old_migration_modules = settings.MIGRATION_MODULES
                 settings.MIGRATION_MODULES = {
-                    app.label: None for app in apps.get_app_configs()
+                    namespace.label: None for namespace in namespaces.get_namespace_configs()
                 }
             # We report migrate messages at one level lower than that
             # requested. This ensures we don't get flooded with messages during
@@ -147,13 +147,13 @@ class BaseDatabaseCreation:
             from sadmodels.extracted.django.db.migrations.loader import MigrationLoader
 
             loader = MigrationLoader(self.connection)
-            for app_config in apps.get_app_configs():
+            for namespace_config in namespaces.get_namespace_configs():
                 if (
-                    app_config.models_module is not None
-                    and app_config.label in loader.migrated_apps
-                    and app_config.name not in settings.TEST_NON_SERIALIZED_APPS
+                    namespace_config.models_module is not None
+                    and namespace_config.label in loader.migrated_namespaces
+                    and namespace_config.name not in settings.TEST_NON_SERIALIZED_APPS
                 ):
-                    for model in app_config.get_models():
+                    for model in namespace_config.get_models():
                         if model._meta.can_migrate(
                             self.connection
                         ) and router.allow_migrate_model(self.connection.alias, model):
@@ -371,9 +371,9 @@ class BaseDatabaseCreation:
         from unittest import expectedFailure, skip
 
         module_or_class_name, _, name_to_mark = test_name.rpartition(".")
-        test_app = test_name.split(".")[0]
-        # Importing a test app that isn't installed raises RuntimeError.
-        if test_app in settings.INSTALLED_APPS:
+        test_namespace = test_name.split(".")[0]
+        # Importing a test namespace that isn't installed raises RuntimeError.
+        if test_namespace in settings.INSTALLED_NAMESPACES:
             try:
                 test_frame = import_string(module_or_class_name)
             except ImportError:

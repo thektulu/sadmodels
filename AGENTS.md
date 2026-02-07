@@ -20,6 +20,8 @@ Fork Django ORM code as fast as possible into this repository and evolve it inde
 - Do not import from `django-main/` at runtime.
 - Start by copying `django-main/django/db/models/` wholesale.
 - Rewrite imports in bulk from `django.*` to local fork paths.
+- Use `namespace` terminology in runtime and code (do not reintroduce `legacy label` naming).
+- Use namespace registry symbols (`NamespaceConfig`, `get_namespace_config[s]`, `set_installed_namespaces`), not namespace-based aliases.
 - If missing dependencies appear, copy them from `django-main/django/...` directly.
 - Resolve breakages by pulling more code, not by adding abstraction layers.
 - Use hard removals or `NotImplementedError` for intentionally dropped features.

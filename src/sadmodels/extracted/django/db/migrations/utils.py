@@ -24,30 +24,30 @@ def get_migration_name_timestamp():
     return datetime.datetime.now().strftime("%Y%m%d_%H%M")
 
 
-def resolve_relation(model, app_label=None, model_name=None):
+def resolve_relation(model, namespace=None, model_name=None):
     """
     Turn a model class or model reference string and return a model tuple.
 
-    app_label and model_name are used to resolve the scope of recursive and
+    namespace and model_name are used to resolve the scope of recursive and
     unscoped model relationship.
     """
     if isinstance(model, str):
         if model == RECURSIVE_RELATIONSHIP_CONSTANT:
-            if app_label is None or model_name is None:
+            if namespace is None or model_name is None:
                 raise TypeError(
-                    "app_label and model_name must be provided to resolve "
+                    "namespace and model_name must be provided to resolve "
                     "recursive relationships."
                 )
-            return app_label, model_name
+            return namespace, model_name
         if "." in model:
-            app_label, model_name = model.split(".", 1)
-            return app_label, model_name.lower()
-        if app_label is None:
+            namespace, model_name = model.split(".", 1)
+            return namespace, model_name.lower()
+        if namespace is None:
             raise TypeError(
-                "app_label must be provided to resolve unscoped model relationships."
+                "namespace must be provided to resolve unscoped model relationships."
             )
-        return app_label, model.lower()
-    return model._meta.app_label, model._meta.model_name
+        return namespace, model.lower()
+    return model._meta.namespace, model._meta.model_name
 
 
 def field_references(

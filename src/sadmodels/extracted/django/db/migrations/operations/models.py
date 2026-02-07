@@ -29,16 +29,16 @@ class ModelOperation(Operation):
     def name_lower(self):
         return self.name.lower()
 
-    def references_model(self, name, app_label):
+    def references_model(self, name, namespace):
         return name.lower() == self.name_lower
 
-    def reduce(self, operation, app_label):
-        return super().reduce(operation, app_label) or self.can_reduce_through(
-            operation, app_label
+    def reduce(self, operation, namespace):
+        return super().reduce(operation, namespace) or self.can_reduce_through(
+            operation, namespace
         )
 
-    def can_reduce_through(self, operation, app_label):
-        return not operation.references_model(self.name, app_label)
+    def can_reduce_through(self, operation, namespace):
+        return not operation.references_model(self.name, namespace)
 
 
 class CreateModel(ModelOperation):
@@ -82,10 +82,10 @@ class CreateModel(ModelOperation):
             kwargs["managers"] = self.managers
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.add_model(
             ModelState(
-                app_label,
+                namespace,
                 self.name,
                 list(self.fields),
                 dict(self.options),
@@ -94,15 +94,15 @@ class CreateModel(ModelOperation):
             )
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.create_model(model)
             # While the `index_together` option has been deprecated some
             # historical migrations might still have references to them.
             # This can be moved to the schema editor once it's adapted to
             # from model states instead of rendered models (#29898).
-            to_model_state = to_state.models[app_label, self.name_lower]
+            to_model_state = to_state.models[namespace, self.name_lower]
             if index_together := to_model_state.options.get("index_together"):
                 schema_editor.alter_index_together(
                     model,
@@ -110,8 +110,8 @@ class CreateModel(ModelOperation):
                     index_together,
                 )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = from_state.apps.get_model(app_label, self.name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = from_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.delete_model(model)
 
@@ -125,30 +125,30 @@ class CreateModel(ModelOperation):
     def migration_name_fragment(self):
         return self.name_lower
 
-    def references_model(self, name, app_label):
+    def references_model(self, name, namespace):
         name_lower = name.lower()
         if name_lower == self.name_lower:
             return True
 
         # Check we didn't inherit from the model
-        reference_model_tuple = (app_label, name_lower)
+        reference_model_tuple = (namespace, name_lower)
         for base in self.bases:
             if (
                 base is not models.Model
                 and isinstance(base, (models.base.ModelBase, str))
-                and resolve_relation(base, app_label) == reference_model_tuple
+                and resolve_relation(base, namespace) == reference_model_tuple
             ):
                 return True
 
         # Check we have no FKs/M2Ms with it
         for _name, field in self.fields:
             if field_references(
-                (app_label, self.name_lower), field, reference_model_tuple
+                (namespace, self.name_lower), field, reference_model_tuple
             ):
                 return True
         return False
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, DeleteModel)
             and self.name_lower == operation.name_lower
@@ -376,7 +376,7 @@ class CreateModel(ModelOperation):
                         },
                     ),
                 ]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)
 
 
 class DeleteModel(ModelOperation):
@@ -390,20 +390,20 @@ class DeleteModel(ModelOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
-        state.remove_model(app_label, self.name_lower)
+    def state_forwards(self, namespace, state):
+        state.remove_model(namespace, self.name_lower)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = from_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = from_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.delete_model(model)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.create_model(model)
 
-    def references_model(self, name, app_label):
+    def references_model(self, name, namespace):
         # The deleted model could be referencing the specified model through
         # related fields.
         return True
@@ -441,13 +441,13 @@ class RenameModel(ModelOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
-        state.rename_model(app_label, self.old_name, self.new_name)
+    def state_forwards(self, namespace, state):
+        state.rename_model(namespace, self.old_name, self.new_name)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        new_model = to_state.apps.get_model(app_label, self.new_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        new_model = to_state.namespaces.get_model(namespace, self.new_name)
         if self.allow_migrate_model(schema_editor.connection.alias, new_model):
-            old_model = from_state.apps.get_model(app_label, self.old_name)
+            old_model = from_state.namespaces.get_model(namespace, self.old_name)
             # Move the main table
             schema_editor.alter_db_table(
                 new_model,
@@ -458,14 +458,14 @@ class RenameModel(ModelOperation):
             for related_object in old_model._meta.related_objects:
                 if related_object.related_model == old_model:
                     model = new_model
-                    related_key = (app_label, self.new_name_lower)
+                    related_key = (namespace, self.new_name_lower)
                 else:
                     related_key = (
-                        related_object.related_model._meta.app_label,
+                        related_object.related_model._meta.namespace,
                         related_object.related_model._meta.model_name,
                     )
-                    model = to_state.apps.get_model(*related_key)
-                to_field = to_state.apps.get_model(*related_key)._meta.get_field(
+                    model = to_state.namespaces.get_model(*related_key)
+                to_field = to_state.namespaces.get_model(*related_key)._meta.get_field(
                     related_object.field.name
                 )
                 schema_editor.alter_field(
@@ -492,14 +492,14 @@ class RenameModel(ModelOperation):
                     strict=False,
                 )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
         self.new_name_lower, self.old_name_lower = (
             self.old_name_lower,
             self.new_name_lower,
         )
         self.new_name, self.old_name = self.old_name, self.new_name
 
-        self.database_forwards(app_label, schema_editor, from_state, to_state)
+        self.database_forwards(namespace, schema_editor, from_state, to_state)
 
         self.new_name_lower, self.old_name_lower = (
             self.old_name_lower,
@@ -507,7 +507,7 @@ class RenameModel(ModelOperation):
         )
         self.new_name, self.old_name = self.old_name, self.new_name
 
-    def references_model(self, name, app_label):
+    def references_model(self, name, namespace):
         return (
             name.lower() == self.old_name_lower or name.lower() == self.new_name_lower
         )
@@ -519,7 +519,7 @@ class RenameModel(ModelOperation):
     def migration_name_fragment(self):
         return "rename_%s_%s" % (self.old_name_lower, self.new_name_lower)
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, RenameModel)
             and self.new_name_lower == operation.old_name_lower
@@ -528,20 +528,20 @@ class RenameModel(ModelOperation):
         # Skip `ModelOperation.reduce` as we want to run `references_model`
         # against self.new_name.
         return super(ModelOperation, self).reduce(
-            operation, app_label
-        ) or not operation.references_model(self.new_name, app_label)
+            operation, namespace
+        ) or not operation.references_model(self.new_name, namespace)
 
 
 class ModelOptionOperation(ModelOperation):
     category = OperationCategory.ALTERATION
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, (self.__class__, DeleteModel))
             and self.name_lower == operation.name_lower
         ):
             return [operation]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)
 
 
 class AlterModelTable(ModelOptionOperation):
@@ -558,13 +558,13 @@ class AlterModelTable(ModelOptionOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
-        state.alter_model_options(app_label, self.name_lower, {"db_table": self.table})
+    def state_forwards(self, namespace, state):
+        state.alter_model_options(namespace, self.name_lower, {"db_table": self.table})
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        new_model = to_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        new_model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, new_model):
-            old_model = from_state.apps.get_model(app_label, self.name)
+            old_model = from_state.namespaces.get_model(namespace, self.name)
             schema_editor.alter_db_table(
                 new_model,
                 old_model._meta.db_table,
@@ -581,8 +581,8 @@ class AlterModelTable(ModelOptionOperation):
                         new_field.remote_field.through._meta.db_table,
                     )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        return self.database_forwards(app_label, schema_editor, from_state, to_state)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        return self.database_forwards(namespace, schema_editor, from_state, to_state)
 
     def describe(self):
         return "Rename table for %s to %s" % (
@@ -607,23 +607,23 @@ class AlterModelTableComment(ModelOptionOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.alter_model_options(
-            app_label, self.name_lower, {"db_table_comment": self.table_comment}
+            namespace, self.name_lower, {"db_table_comment": self.table_comment}
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        new_model = to_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        new_model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, new_model):
-            old_model = from_state.apps.get_model(app_label, self.name)
+            old_model = from_state.namespaces.get_model(namespace, self.name)
             schema_editor.alter_db_table_comment(
                 new_model,
                 old_model._meta.db_table_comment,
                 new_model._meta.db_table_comment,
             )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        return self.database_forwards(app_label, schema_editor, from_state, to_state)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        return self.database_forwards(namespace, schema_editor, from_state, to_state)
 
     def describe(self):
         return f"Alter {self.name} table comment"
@@ -653,18 +653,18 @@ class AlterTogetherOptionOperation(ModelOptionOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.alter_model_options(
-            app_label,
+            namespace,
             self.name_lower,
             {self.option_name: self.option_value},
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        new_model = to_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        new_model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, new_model):
-            from_model_state = from_state.models[app_label, self.name_lower]
-            to_model_state = to_state.models[app_label, self.name_lower]
+            from_model_state = from_state.models[namespace, self.name_lower]
+            to_model_state = to_state.models[namespace, self.name_lower]
             alter_together = getattr(schema_editor, "alter_%s" % self.option_name)
             alter_together(
                 new_model,
@@ -672,11 +672,11 @@ class AlterTogetherOptionOperation(ModelOptionOperation):
                 to_model_state.options.get(self.option_name) or set(),
             )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        return self.database_forwards(app_label, schema_editor, from_state, to_state)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        return self.database_forwards(namespace, schema_editor, from_state, to_state)
 
-    def references_field(self, model_name, name, app_label):
-        return self.references_model(model_name, app_label) and (
+    def references_field(self, model_name, name, namespace):
+        return self.references_model(model_name, namespace) and (
             not self.option_value
             or any((name in fields) for fields in self.option_value)
         )
@@ -692,8 +692,8 @@ class AlterTogetherOptionOperation(ModelOptionOperation):
     def migration_name_fragment(self):
         return "alter_%s_%s" % (self.name_lower, self.option_name)
 
-    def can_reduce_through(self, operation, app_label):
-        return super().can_reduce_through(operation, app_label) or (
+    def can_reduce_through(self, operation, namespace):
+        return super().can_reduce_through(operation, namespace) or (
             isinstance(operation, AlterTogetherOptionOperation)
             and type(operation) is not type(self)
         )
@@ -739,17 +739,17 @@ class AlterOrderWithRespectTo(ModelOptionOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.alter_model_options(
-            app_label,
+            namespace,
             self.name_lower,
             {self.option_name: self.order_with_respect_to},
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        to_model = to_state.apps.get_model(app_label, self.name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        to_model = to_state.namespaces.get_model(namespace, self.name)
         if self.allow_migrate_model(schema_editor.connection.alias, to_model):
-            from_model = from_state.apps.get_model(app_label, self.name)
+            from_model = from_state.namespaces.get_model(namespace, self.name)
             # Remove a field if we need to
             if (
                 from_model._meta.order_with_respect_to
@@ -772,11 +772,11 @@ class AlterOrderWithRespectTo(ModelOptionOperation):
                     field,
                 )
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        self.database_forwards(app_label, schema_editor, from_state, to_state)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        self.database_forwards(namespace, schema_editor, from_state, to_state)
 
-    def references_field(self, model_name, name, app_label):
-        return self.references_model(model_name, app_label) and (
+    def references_field(self, model_name, name, namespace):
+        return self.references_model(model_name, namespace) and (
             self.order_with_respect_to is None or name == self.order_with_respect_to
         )
 
@@ -824,18 +824,18 @@ class AlterModelOptions(ModelOptionOperation):
         }
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.alter_model_options(
-            app_label,
+            namespace,
             self.name_lower,
             self.options,
             self.ALTER_OPTION_KEYS,
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
     def describe(self):
@@ -858,13 +858,13 @@ class AlterModelManagers(ModelOptionOperation):
     def deconstruct(self):
         return (self.__class__.__qualname__, [self.name, self.managers], {})
 
-    def state_forwards(self, app_label, state):
-        state.alter_model_managers(app_label, self.name_lower, self.managers)
+    def state_forwards(self, namespace, state):
+        state.alter_model_managers(namespace, self.name_lower, self.managers)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
     def describe(self):
@@ -897,16 +897,16 @@ class AddIndex(IndexOperation):
             )
         self.index = index
 
-    def state_forwards(self, app_label, state):
-        state.add_index(app_label, self.model_name_lower, self.index)
+    def state_forwards(self, namespace, state):
+        state.add_index(namespace, self.model_name_lower, self.index)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.add_index(model, self.index)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = from_state.apps.get_model(app_label, self.model_name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = from_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.remove_index(model, self.index)
 
@@ -938,14 +938,14 @@ class AddIndex(IndexOperation):
     def migration_name_fragment(self):
         return "%s_%s" % (self.model_name_lower, self.index.name.lower())
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if isinstance(operation, RemoveIndex) and self.index.name == operation.name:
             return []
         if isinstance(operation, RenameIndex) and self.index.name == operation.old_name:
             index = copy(self.index)
             index.name = operation.new_name
             return [replace(self, index=index)]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)
 
 
 class RemoveIndex(IndexOperation):
@@ -957,20 +957,20 @@ class RemoveIndex(IndexOperation):
         self.model_name = model_name
         self.name = name
 
-    def state_forwards(self, app_label, state):
-        state.remove_index(app_label, self.model_name_lower, self.name)
+    def state_forwards(self, namespace, state):
+        state.remove_index(namespace, self.model_name_lower, self.name)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = from_state.apps.get_model(app_label, self.model_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = from_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
-            from_model_state = from_state.models[app_label, self.model_name_lower]
+            from_model_state = from_state.models[namespace, self.model_name_lower]
             index = from_model_state.get_index_by_name(self.name)
             schema_editor.remove_index(model, index)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
-            to_model_state = to_state.models[app_label, self.model_name_lower]
+            to_model_state = to_state.models[namespace, self.model_name_lower]
             index = to_model_state.get_index_by_name(self.name)
             schema_editor.add_index(model, index)
 
@@ -1032,31 +1032,31 @@ class RenameIndex(IndexOperation):
             kwargs["old_fields"] = self.old_fields
         return (self.__class__.__qualname__, [], kwargs)
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         if self.old_fields:
             state.add_index(
-                app_label,
+                namespace,
                 self.model_name_lower,
                 models.Index(fields=self.old_fields, name=self.new_name),
             )
             state.remove_model_options(
-                app_label,
+                namespace,
                 self.model_name_lower,
                 AlterIndexTogether.option_name,
                 self.old_fields,
             )
         else:
             state.rename_index(
-                app_label, self.model_name_lower, self.old_name, self.new_name
+                namespace, self.model_name_lower, self.old_name, self.new_name
             )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if not self.allow_migrate_model(schema_editor.connection.alias, model):
             return
 
         if self.old_fields:
-            from_model = from_state.apps.get_model(app_label, self.model_name)
+            from_model = from_state.namespaces.get_model(namespace, self.model_name)
             columns = [
                 from_model._meta.get_field(field).column for field in self.old_fields
             ]
@@ -1080,17 +1080,17 @@ class RenameIndex(IndexOperation):
                 name=matching_index_name[0],
             )
         else:
-            from_model_state = from_state.models[app_label, self.model_name_lower]
+            from_model_state = from_state.models[namespace, self.model_name_lower]
             old_index = from_model_state.get_index_by_name(self.old_name)
         # Don't alter when the index name is not changed.
         if old_index.name == self.new_name:
             return
 
-        to_model_state = to_state.models[app_label, self.model_name_lower]
+        to_model_state = to_state.models[namespace, self.model_name_lower]
         new_index = to_model_state.get_index_by_name(self.new_name)
         schema_editor.rename_index(model, old_index, new_index)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
         if self.old_fields:
             # Backward operation with unnamed index is a no-op.
             return
@@ -1101,7 +1101,7 @@ class RenameIndex(IndexOperation):
         )
         self.new_name, self.old_name = self.old_name, self.new_name
 
-        self.database_forwards(app_label, schema_editor, from_state, to_state)
+        self.database_forwards(namespace, schema_editor, from_state, to_state)
 
         self.new_name_lower, self.old_name_lower = (
             self.old_name_lower,
@@ -1129,7 +1129,7 @@ class RenameIndex(IndexOperation):
             self.new_name_lower,
         )
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, RenameIndex)
             and self.model_name_lower == operation.model_name_lower
@@ -1137,7 +1137,7 @@ class RenameIndex(IndexOperation):
             and self.new_name_lower == operation.old_name_lower
         ):
             return [replace(self, new_name=operation.new_name)]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)
 
 
 class AddConstraint(IndexOperation):
@@ -1148,16 +1148,16 @@ class AddConstraint(IndexOperation):
         self.model_name = model_name
         self.constraint = constraint
 
-    def state_forwards(self, app_label, state):
-        state.add_constraint(app_label, self.model_name_lower, self.constraint)
+    def state_forwards(self, namespace, state):
+        state.add_constraint(namespace, self.model_name_lower, self.constraint)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.add_constraint(model, self.constraint)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
             schema_editor.remove_constraint(model, self.constraint)
 
@@ -1181,7 +1181,7 @@ class AddConstraint(IndexOperation):
     def migration_name_fragment(self):
         return "%s_%s" % (self.model_name_lower, self.constraint.name.lower())
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, RemoveConstraint)
             and self.model_name_lower == operation.model_name_lower
@@ -1194,7 +1194,7 @@ class AddConstraint(IndexOperation):
             and self.constraint.name == operation.name
         ):
             return [replace(self, constraint=operation.constraint)]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)
 
 
 class RemoveConstraint(IndexOperation):
@@ -1205,20 +1205,20 @@ class RemoveConstraint(IndexOperation):
         self.model_name = model_name
         self.name = name
 
-    def state_forwards(self, app_label, state):
-        state.remove_constraint(app_label, self.model_name_lower, self.name)
+    def state_forwards(self, namespace, state):
+        state.remove_constraint(namespace, self.model_name_lower, self.name)
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
-            from_model_state = from_state.models[app_label, self.model_name_lower]
+            from_model_state = from_state.models[namespace, self.model_name_lower]
             constraint = from_model_state.get_constraint_by_name(self.name)
             schema_editor.remove_constraint(model, constraint)
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
-        model = to_state.apps.get_model(app_label, self.model_name)
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
+        model = to_state.namespaces.get_model(namespace, self.model_name)
         if self.allow_migrate_model(schema_editor.connection.alias, model):
-            to_model_state = to_state.models[app_label, self.model_name_lower]
+            to_model_state = to_state.models[namespace, self.model_name_lower]
             constraint = to_model_state.get_constraint_by_name(self.name)
             schema_editor.add_constraint(model, constraint)
 
@@ -1249,15 +1249,15 @@ class AlterConstraint(IndexOperation):
         self.name = name
         self.constraint = constraint
 
-    def state_forwards(self, app_label, state):
+    def state_forwards(self, namespace, state):
         state.alter_constraint(
-            app_label, self.model_name_lower, self.name, self.constraint
+            namespace, self.model_name_lower, self.name, self.constraint
         )
 
-    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+    def database_forwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
-    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+    def database_backwards(self, namespace, schema_editor, from_state, to_state):
         pass
 
     def deconstruct(self):
@@ -1278,11 +1278,11 @@ class AlterConstraint(IndexOperation):
     def migration_name_fragment(self):
         return "alter_%s_%s" % (self.model_name_lower, self.constraint.name.lower())
 
-    def reduce(self, operation, app_label):
+    def reduce(self, operation, namespace):
         if (
             isinstance(operation, (AlterConstraint, RemoveConstraint))
             and self.model_name_lower == operation.model_name_lower
             and self.name == operation.name
         ):
             return [operation]
-        return super().reduce(operation, app_label)
+        return super().reduce(operation, namespace)

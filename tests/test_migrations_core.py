@@ -2,7 +2,7 @@ import importlib
 from pathlib import Path
 
 import sadmodels.extracted.django as django
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.db.migrations import Migration
 from sadmodels.extracted.django.db.migrations.graph import MigrationGraph
@@ -12,7 +12,7 @@ from sadmodels.extracted.django.db.migrations.loader import MigrationLoader
 def _ensure_django_ready():
     if not settings.configured:
         settings.configure(
-            INSTALLED_APPS=[],
+            INSTALLED_NAMESPACES=[],
             DATABASES={
                 "default": {
                     "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
@@ -20,7 +20,7 @@ def _ensure_django_ready():
                 }
             },
         )
-    if not apps.ready:
+    if not namespaces.ready:
         django.setup(set_prefix=False)
 
 
@@ -51,12 +51,12 @@ def test_migration_graph_forward_and_backward_plans():
 def test_migration_loader_discovers_disk_migrations(tmp_path, monkeypatch):
     _ensure_django_ready()
 
-    app_name = "migration_loader_app"
-    app_dir = tmp_path / app_name
-    migrations_dir = app_dir / "migrations"
+    namespace_name = "migration_loader_namespace"
+    namespace_dir = tmp_path / namespace_name
+    migrations_dir = namespace_dir / "migrations"
     migrations_dir.mkdir(parents=True)
 
-    (app_dir / "__init__.py").write_text("", encoding="utf-8")
+    (namespace_dir / "__init__.py").write_text("", encoding="utf-8")
     (migrations_dir / "__init__.py").write_text("", encoding="utf-8")
     (migrations_dir / "0001_initial.py").write_text(
         (
@@ -72,7 +72,7 @@ def test_migration_loader_discovers_disk_migrations(tmp_path, monkeypatch):
         (
             "from sadmodels.extracted.django.db import migrations\n\n"
             "class Migration(migrations.Migration):\n"
-            "    dependencies = [('migration_loader_app', '0001_initial')]\n"
+            "    dependencies = [('migration_loader_namespace', '0001_initial')]\n"
             "    operations = []\n"
         ),
         encoding="utf-8",
@@ -81,16 +81,16 @@ def test_migration_loader_discovers_disk_migrations(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     importlib.invalidate_caches()
 
-    apps.set_installed_apps([app_name])
+    namespaces.set_installed_namespaces([namespace_name])
     try:
         loader = MigrationLoader(connection=None, load=True)
-        first = (app_name, "0001_initial")
-        second = (app_name, "0002_extra")
+        first = (namespace_name, "0001_initial")
+        second = (namespace_name, "0002_extra")
 
         assert first in loader.disk_migrations
         assert second in loader.disk_migrations
-        assert loader.graph.root_nodes(app_name) == [first]
-        assert loader.graph.leaf_nodes(app_name) == [second]
+        assert loader.graph.root_nodes(namespace_name) == [first]
+        assert loader.graph.leaf_nodes(namespace_name) == [second]
         assert loader.graph.forwards_plan(second) == [first, second]
     finally:
-        apps.unset_installed_apps()
+        namespaces.unset_installed_namespaces()

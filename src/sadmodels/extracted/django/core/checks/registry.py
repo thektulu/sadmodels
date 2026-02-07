@@ -42,7 +42,7 @@ class CheckRegistry:
 
             registry = CheckRegistry()
             @registry.register('mytag', 'anothertag')
-            def my_check(app_configs, **kwargs):
+            def my_check(namespace_configs, **kwargs):
                 # ... perform checks and collect `errors` ...
                 return errors
             # or
@@ -72,7 +72,7 @@ class CheckRegistry:
 
     def run_checks(
         self,
-        app_configs=None,
+        namespace_configs=None,
         tags=None,
         include_deployment_checks=False,
         databases=None,
@@ -95,7 +95,7 @@ class CheckRegistry:
             databases = list(connections)
 
         for check in checks:
-            new_errors = check(app_configs=app_configs, databases=databases)
+            new_errors = check(namespace_configs=namespace_configs, databases=databases)
             if not isinstance(new_errors, Iterable):
                 raise TypeError(
                     "The function %r did not return a list. All functions "

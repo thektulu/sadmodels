@@ -15,7 +15,7 @@ from types import ModuleType
 from zipimport import zipimporter
 
 import sadmodels.extracted.django as django
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.core.signals import request_finished
 from sadmodels.extracted.django.dispatch import Signal
 from sadmodels.extracted.django.utils.functional import cached_property
@@ -320,10 +320,10 @@ class BaseReloader:
                 for pattern in patterns:
                     yield from directory.glob(pattern)
 
-    def wait_for_apps_ready(self, app_reg, django_main_thread):
+    def wait_for_namespaces_ready(self, namespace_reg, django_main_thread):
         """
-        Wait until Django reports that the apps have been loaded. If the given
-        thread has terminated before the apps are ready, then a SyntaxError or
+        Wait until Django reports that the namespaces have been loaded. If the given
+        thread has terminated before the namespaces are ready, then a SyntaxError or
         other non-recoverable error has been raised. In that case, stop waiting
         for the apps_ready event and continue processing.
 
@@ -332,15 +332,15 @@ class BaseReloader:
         event.
         """
         while django_main_thread.is_alive():
-            if app_reg.ready_event.wait(timeout=0.1):
+            if namespace_reg.ready_event.wait(timeout=0.1):
                 return True
         else:
-            logger.debug("Main Django thread has terminated before apps are ready.")
+            logger.debug("Main Django thread has terminated before namespaces are ready.")
             return False
 
     def run(self, django_main_thread):
-        logger.debug("Waiting for apps ready_event.")
-        self.wait_for_apps_ready(apps, django_main_thread)
+        logger.debug("Waiting for namespaces ready_event.")
+        self.wait_for_namespaces_ready(namespaces, django_main_thread)
         from sadmodels.extracted.django.urls import get_resolver
 
         # Prevent a race condition where URL modules aren't loaded when the
@@ -351,7 +351,7 @@ class BaseReloader:
             # Loading the urlconf can result in errors during development.
             # If this occurs then swallow the error and continue.
             pass
-        logger.debug("Apps ready_event triggered. Sending autoreload_started signal.")
+        logger.debug("Namespaces ready_event triggered. Sending autoreload_started signal.")
         autoreload_started.send(sender=self)
         self.run_loop()
 

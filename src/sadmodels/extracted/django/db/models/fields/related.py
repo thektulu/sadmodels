@@ -2,7 +2,7 @@ import functools
 import inspect
 from functools import partial
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import SettingsReference, settings
 from sadmodels.extracted.django.core import checks, exceptions
 from sadmodels.extracted.django.db import connection, connections, router
@@ -51,24 +51,24 @@ RECURSIVE_RELATIONSHIP_CONSTANT = "self"
 def resolve_relation(scope_model, relation):
     """
     Transform relation into a model or fully-qualified model string of the form
-    "app_label.ModelName", relative to scope_model.
+    "namespace.ModelName", relative to scope_model.
 
     The relation argument can be:
       * RECURSIVE_RELATIONSHIP_CONSTANT, i.e. the string "self", in which case
         the model argument will be returned.
-      * A bare model name without an app_label, in which case scope_model's
-        app_label will be prepended.
-      * An "app_label.ModelName" string.
+      * A bare model name without an namespace, in which case scope_model's
+        namespace will be prepended.
+      * An "namespace.ModelName" string.
       * A model class, which will be returned unchanged.
     """
     # Check for recursive relations
     if relation == RECURSIVE_RELATIONSHIP_CONSTANT:
         relation = scope_model
 
-    # Look for an "app.Model" relation
+    # Look for an "namespace.Model" relation
     if isinstance(relation, str):
         if "." not in relation:
-            relation = "%s.%s" % (scope_model._meta.app_label, relation)
+            relation = "%s.%s" % (scope_model._meta.namespace, relation)
 
     return relation
 
@@ -76,7 +76,7 @@ def resolve_relation(scope_model, relation):
 def lazy_related_operation(function, model, *related_models, **kwargs):
     """
     Schedule `function` to be called once `model` and all `related_models`
-    have been imported and registered with the app registry. `function` will
+    have been imported and registered with the namespace registry. `function` will
     be called with the newly-loaded model classes as its positional arguments,
     plus any optional keyword arguments.
 
@@ -85,13 +85,13 @@ def lazy_related_operation(function, model, *related_models, **kwargs):
     `resolve_relation()` for the various forms these may take. Any relative
     references will be resolved relative to `model`.
 
-    This is a convenience wrapper for `Apps.lazy_model_operation` - the app
-    registry model used is the one found in `model._meta.apps`.
+    This is a convenience wrapper for `Namespaces.lazy_model_operation` - the namespace
+    registry model used is the one found in `model._meta.namespaces`.
     """
     models = [model] + [resolve_relation(model, rel) for rel in related_models]
     model_keys = (make_model_tuple(m) for m in models)
-    apps = model._meta.apps
-    return apps.lazy_model_operation(partial(function, **kwargs), *model_keys)
+    namespaces = model._meta.namespaces
+    return namespaces.lazy_model_operation(partial(function, **kwargs), *model_keys)
 
 
 class RelatedField(FieldCacheMixin, Field):
@@ -118,7 +118,7 @@ class RelatedField(FieldCacheMixin, Field):
     @cached_property
     def related_model(self):
         # Can't cache this property until all the models are loaded.
-        apps.check_models_ready()
+        namespaces.check_models_ready()
         return self.remote_field.model
 
     def check(self, **kwargs):
@@ -193,7 +193,7 @@ class RelatedField(FieldCacheMixin, Field):
         return errors
 
     def _check_relation_model_exists(self):
-        rel_is_missing = self.remote_field.model not in self.opts.apps.get_models(
+        rel_is_missing = self.remote_field.model not in self.opts.namespaces.get_models(
             include_auto_created=True
         )
         rel_is_string = isinstance(self.remote_field.model, str)
@@ -217,7 +217,7 @@ class RelatedField(FieldCacheMixin, Field):
 
     def _check_referencing_to_swapped_model(self):
         if (
-            self.remote_field.model not in self.opts.apps.get_models()
+            self.remote_field.model not in self.opts.namespaces.get_models()
             and not isinstance(self.remote_field.model, str)
             and self.remote_field.model._meta.swapped
         ):
@@ -264,7 +264,7 @@ class RelatedField(FieldCacheMixin, Field):
         rel_is_hidden = self.remote_field.hidden
         rel_name = self.remote_field.accessor_name  # i. e. "model_set"
         rel_query_name = self.related_query_name()  # i. e. "model"
-        # i.e. "app_label.Model.field".
+        # i.e. "namespace.Model.field".
         field_name = "%s.%s" % (opts.label, self.name)
 
         # Check clashes between accessor or reverse query name of `field`
@@ -368,14 +368,14 @@ class RelatedField(FieldCacheMixin, Field):
                 related_name %= {
                     "class": cls.__name__.lower(),
                     "model_name": cls._meta.model_name.lower(),
-                    "app_label": cls._meta.app_label.lower(),
+                    "namespace": cls._meta.namespace.lower(),
                 }
                 self.remote_field.related_name = related_name
 
             if self.remote_field.related_query_name:
                 related_query_name = self.remote_field.related_query_name % {
                     "class": cls.__name__.lower(),
-                    "app_label": cls._meta.app_label.lower(),
+                    "namespace": cls._meta.namespace.lower(),
                 }
                 self.remote_field.related_query_name = related_query_name
 
@@ -442,7 +442,7 @@ class RelatedField(FieldCacheMixin, Field):
                 to_string = self.remote_field.model
             else:
                 to_string = self.remote_field.model._meta.label
-            return apps.get_swappable_settings_name(to_string)
+            return namespaces.get_swappable_settings_name(to_string)
         return None
 
     def set_attributes_from_rel(self):
@@ -727,8 +727,8 @@ class ForeignObject(RelatedField):
             kwargs["parent_link"] = self.remote_field.parent_link
         if isinstance(self.remote_field.model, str):
             if "." in self.remote_field.model:
-                app_label, model_name = self.remote_field.model.split(".")
-                kwargs["to"] = "%s.%s" % (app_label, model_name.lower())
+                namespace, model_name = self.remote_field.model.split(".")
+                kwargs["to"] = "%s.%s" % (namespace, model_name.lower())
             else:
                 kwargs["to"] = self.remote_field.model.lower()
         else:
@@ -1371,14 +1371,14 @@ def create_many_to_many_intermediary_model(field, klass):
         {
             "db_table": field._get_m2m_db_table(klass._meta),
             "auto_created": klass,
-            "app_label": klass._meta.app_label,
+            "namespace": klass._meta.namespace,
             "db_tablespace": klass._meta.db_tablespace,
             "unique_together": (from_, to),
             "verbose_name": _("%(from)s-%(to)s relationship")
             % {"from": from_, "to": to},
             "verbose_name_plural": _("%(from)s-%(to)s relationships")
             % {"from": from_, "to": to},
-            "apps": field.model._meta.apps,
+            "namespaces": field.model._meta.namespaces,
         },
     )
     # Construct and return the new class.
@@ -1550,7 +1550,7 @@ class ManyToManyField(RelatedField):
 
         if hasattr(self.remote_field.through, "_meta"):
             qualified_model_name = "%s.%s" % (
-                self.remote_field.through._meta.app_label,
+                self.remote_field.through._meta.namespace,
                 self.remote_field.through.__name__,
             )
         else:
@@ -1558,7 +1558,7 @@ class ManyToManyField(RelatedField):
 
         errors = []
 
-        if self.remote_field.through not in self.opts.apps.get_models(
+        if self.remote_field.through not in self.opts.namespaces.get_models(
             include_auto_created=True
         ):
             # The relationship model is not installed.
@@ -1808,7 +1808,7 @@ class ManyToManyField(RelatedField):
             return []
         registered_tables = {
             model._meta.db_table: model
-            for model in self.opts.apps.get_models(include_auto_created=True)
+            for model in self.opts.namespaces.get_models(include_auto_created=True)
             if model != self.remote_field.through and model._meta.managed
         }
         m2m_db_table = self.m2m_db_table()
@@ -1862,8 +1862,8 @@ class ManyToManyField(RelatedField):
         # Lowercase model names as they should be treated as case-insensitive.
         if isinstance(self.remote_field.model, str):
             if "." in self.remote_field.model:
-                app_label, model_name = self.remote_field.model.split(".")
-                kwargs["to"] = "%s.%s" % (app_label, model_name.lower())
+                namespace, model_name = self.remote_field.model.split(".")
+                kwargs["to"] = "%s.%s" % (namespace, model_name.lower())
             else:
                 kwargs["to"] = self.remote_field.model.lower()
         else:
@@ -2025,7 +2025,7 @@ class ManyToManyField(RelatedField):
             # still uses backwards relations internally and we need to avoid
             # clashes between multiple m2m fields with related_name == '+'.
             self.remote_field.related_name = "_%s_%s_%s_+" % (
-                cls._meta.app_label,
+                cls._meta.namespace,
                 cls.__name__.lower(),
                 name,
             )

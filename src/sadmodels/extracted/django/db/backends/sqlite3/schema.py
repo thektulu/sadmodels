@@ -1,7 +1,7 @@
 import copy
 from decimal import Decimal
 
-from sadmodels.extracted.django.apps.registry import Apps
+from sadmodels.extracted.django.namespaces.registry import Namespaces
 from sadmodels.extracted.django.db import NotSupportedError
 from sadmodels.extracted.django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from sadmodels.extracted.django.db.backends.ddl_references import Statement
@@ -86,11 +86,11 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
         https://www.sqlite.org/lang_altertable.html#caution
 
         The essential steps are:
-          1. Create a table with the updated definition called "new__app_model"
-          2. Copy the data from the existing "app_model" table to the new table
-          3. Drop the "app_model" table
-          4. Rename the "new__app_model" table to "app_model"
-          5. Restore any index of the previous "app_model" table.
+          1. Create a table with the updated definition called "new__namespace_model"
+          2. Copy the data from the existing "namespace_model" table to the new table
+          3. Drop the "namespace_model" table
+          4. Rename the "new__namespace_model" table to "namespace_model"
+          5. Restore any index of the previous "namespace_model" table.
         """
 
         # Self-referential fields must be recreated rather than copied from
@@ -182,8 +182,8 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
                 and delete_field.remote_field.through._meta.auto_created
             ):
                 return self.delete_model(delete_field.remote_field.through)
-        # Work inside a new app registry
-        apps = Apps()
+        # Work inside a new namespace registry
+        namespaces = Namespaces()
 
         # Work out the new value of unique_together, taking renames into
         # account
@@ -211,12 +211,12 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
         # purposes. This wouldn't be required if the schema editor was
         # operating on model states instead of rendered models.
         meta_contents = {
-            "app_label": model._meta.app_label,
+            "namespace": model._meta.namespace,
             "db_table": model._meta.db_table,
             "unique_together": unique_together,
             "indexes": indexes,
             "constraints": constraints,
-            "apps": apps,
+            "namespaces": namespaces,
         }
         meta = type("Meta", (), meta_contents)
         body_copy["Meta"] = meta
@@ -226,12 +226,12 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
         # Construct a model with a renamed table name.
         body_copy = copy.deepcopy(body)
         meta_contents = {
-            "app_label": model._meta.app_label,
+            "namespace": model._meta.namespace,
             "db_table": "new__%s" % strip_quotes(model._meta.db_table),
             "unique_together": unique_together,
             "indexes": indexes,
             "constraints": constraints,
-            "apps": apps,
+            "namespaces": namespaces,
         }
         meta = type("Meta", (), meta_contents)
         body_copy["Meta"] = meta

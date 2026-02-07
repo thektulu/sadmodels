@@ -8,7 +8,7 @@ from itertools import chain
 from asgiref.sync import sync_to_async
 
 import sadmodels.extracted.django as django
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core import checks
 from sadmodels.extracted.django.core.exceptions import (
@@ -126,24 +126,24 @@ class ModelBase(type):
         meta = attr_meta or getattr(new_class, "Meta", None)
         base_meta = getattr(new_class, "_meta", None)
 
-        app_label = None
+        namespace = None
 
         # Look for an application configuration to attach the model to.
-        app_config = apps.get_containing_app_config(module)
+        namespace_config = namespaces.get_containing_namespace_config(module)
 
-        if getattr(meta, "app_label", None) is None:
-            if app_config is None:
+        if getattr(meta, "namespace", None) is None:
+            if namespace_config is None:
                 if not abstract:
                     raise RuntimeError(
                         "Model class %s.%s doesn't declare an explicit "
-                        "app_label and isn't in an application in "
-                        "INSTALLED_APPS." % (module, name)
+                        "namespace and isn't in an application in "
+                        "INSTALLED_NAMESPACES." % (module, name)
                     )
 
             else:
-                app_label = app_config.label
+                namespace = namespace_config.label
 
-        new_class.add_to_class("_meta", Options(meta, app_label))
+        new_class.add_to_class("_meta", Options(meta, namespace))
         if not abstract:
             new_class.add_to_class(
                 "DoesNotExist",
@@ -379,14 +379,14 @@ class ModelBase(type):
 
         if abstract:
             # Abstract base models can't be instantiated and don't appear in
-            # the list of models for an app. We do the final setup for them a
+            # the list of models for an namespace. We do the final setup for them a
             # little differently from normal models.
             attr_meta.abstract = False
             new_class.Meta = attr_meta
             return new_class
 
         new_class._prepare()
-        new_class._meta.apps.register_model(new_class._meta.app_label, new_class)
+        new_class._meta.namespaces.register_model(new_class._meta.namespace, new_class)
         return new_class
 
     def add_to_class(cls, name, value):
@@ -653,7 +653,7 @@ class Model(AltersData, metaclass=ModelBase):
     def __reduce__(self):
         data = self.__getstate__()
         data[DJANGO_VERSION_PICKLE_KEY] = django.__version__
-        class_id = self._meta.app_label, self._meta.object_name
+        class_id = self._meta.namespace, self._meta.object_name
         return model_unpickle, (class_id,), data
 
     def __getstate__(self):
@@ -1888,22 +1888,22 @@ class Model(AltersData, metaclass=ModelBase):
         errors = []
         if cls._meta.swapped:
             try:
-                apps.get_model(cls._meta.swapped)
+                namespaces.get_model(cls._meta.swapped)
             except ValueError:
                 errors.append(
                     checks.Error(
-                        "'%s' is not of the form 'app_label.app_name'."
+                        "'%s' is not of the form 'namespace.namespace_name'."
                         % cls._meta.swappable,
                         id="models.E001",
                     )
                 )
             except LookupError:
-                app_label, model_name = cls._meta.swapped.split(".")
+                namespace, model_name = cls._meta.swapped.split(".")
                 errors.append(
                     checks.Error(
                         "'%s' references '%s.%s', which has not been "
                         "installed, or is abstract."
-                        % (cls._meta.swappable, app_label, model_name),
+                        % (cls._meta.swappable, namespace, model_name),
                         id="models.E002",
                     )
                 )
@@ -2556,7 +2556,7 @@ def make_foreign_order_accessors(model, related_model):
 def model_unpickle(model_id):
     """Used to unpickle Model subclasses with deferred fields."""
     if isinstance(model_id, tuple):
-        model = apps.get_model(*model_id)
+        model = namespaces.get_model(*model_id)
     else:
         # Backwards compat - the model was cached directly in earlier versions.
         model = model_id

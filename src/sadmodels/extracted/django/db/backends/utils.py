@@ -7,7 +7,7 @@ import warnings
 from contextlib import contextmanager
 from hashlib import md5
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.db import NotSupportedError
 from sadmodels.extracted.django.utils.dateparse import parse_time
 
@@ -22,8 +22,8 @@ class CursorWrapper:
     WRAP_ERROR_ATTRS = frozenset(["fetchone", "fetchmany", "fetchall", "nextset"])
 
     APPS_NOT_READY_WARNING_MSG = (
-        "Accessing the database during app initialization is discouraged. To fix this "
-        "warning, avoid executing queries in AppConfig.ready() or when your app "
+        "Accessing the database during namespace initialization is discouraged. To fix this "
+        "warning, avoid executing queries in NamespaceConfig.ready() or when your namespace "
         "modules are imported."
     )
 
@@ -61,9 +61,9 @@ class CursorWrapper:
                 "Keyword parameters for callproc are not supported on this "
                 "database backend."
             )
-        # Raise a warning during app initialization (stored_app_configs is only
+        # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not apps.ready and not apps.stored_app_configs:
+        if not namespaces.ready and not namespaces.stored_namespace_configs:
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:
@@ -92,9 +92,9 @@ class CursorWrapper:
         return executor(sql, params, many, context)
 
     def _execute(self, sql, params, *ignored_wrapper_args):
-        # Raise a warning during app initialization (stored_app_configs is only
+        # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not apps.ready and not apps.stored_app_configs:
+        if not namespaces.ready and not namespaces.stored_namespace_configs:
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:
@@ -105,9 +105,9 @@ class CursorWrapper:
                 return self.cursor.execute(sql, params)
 
     def _executemany(self, sql, param_list, *ignored_wrapper_args):
-        # Raise a warning during app initialization (stored_app_configs is only
+        # Raise a warning during namespace initialization (stored_namespace_configs is only
         # ever set during testing).
-        if not apps.ready and not apps.stored_app_configs:
+        if not namespaces.ready and not namespaces.stored_namespace_configs:
             warnings.warn(self.APPS_NOT_READY_WARNING_MSG, category=RuntimeWarning)
         self.db.validate_no_broken_transaction()
         with self.db.wrap_database_errors:

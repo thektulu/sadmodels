@@ -3,7 +3,7 @@ import re
 from importlib import import_module
 
 from sadmodels.extracted.django import get_version
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 
 # SettingsReference imported for backwards compatibility in Django 2.2.
 from sadmodels.extracted.django.conf import SettingsReference  # NOQA
@@ -218,14 +218,14 @@ class MigrationWriter:
     @property
     def basedir(self):
         migrations_package_name, _ = MigrationLoader.migrations_module(
-            self.migration.app_label
+            self.migration.namespace
         )
 
         if migrations_package_name is None:
             raise ValueError(
-                "Django can't create migrations for app '%s' because "
+                "Django can't create migrations for namespace '%s' because "
                 "migrations have been disabled via the MIGRATION_MODULES "
-                "setting." % self.migration.app_label
+                "setting." % self.migration.namespace
             )
 
         # See if we can import the migrations module directly
@@ -239,15 +239,15 @@ class MigrationWriter:
             except ValueError:
                 pass
 
-        # Alright, see if it's a direct submodule of the app
-        app_config = apps.get_app_config(self.migration.app_label)
+        # Alright, see if it's a direct submodule of the namespace
+        namespace_config = namespaces.get_namespace_config(self.migration.namespace)
         (
-            maybe_app_name,
+            maybe_namespace_name,
             _,
             migrations_package_basename,
         ) = migrations_package_name.rpartition(".")
-        if app_config.name == maybe_app_name:
-            return os.path.join(app_config.path, migrations_package_basename)
+        if namespace_config.name == maybe_namespace_name:
+            return os.path.join(namespace_config.path, migrations_package_basename)
 
         # In case of using MIGRATION_MODULES setting and the custom package
         # doesn't exist, create one, starting from an existing package

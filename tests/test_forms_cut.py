@@ -1,14 +1,14 @@
 import pytest
 
 import sadmodels.extracted.django as django
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.db import models
 
 
 if not settings.configured:
     settings.configure(
-        INSTALLED_APPS=[],
+        INSTALLED_NAMESPACES=[],
         DATABASES={
             "default": {
                 "ENGINE": "sadmodels.extracted.django.db.backends.sqlite3",
@@ -17,7 +17,7 @@ if not settings.configured:
         },
     )
 
-if not apps.ready:
+if not namespaces.ready:
     django.setup(set_prefix=False)
 
 

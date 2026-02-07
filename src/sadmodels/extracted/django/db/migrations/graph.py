@@ -79,9 +79,9 @@ class MigrationGraph:
     the replacing migration, and repoint any dependencies that pointed to the
     replaced migrations to point to the replacing one.
 
-    A node should be a tuple: (app_path, migration_name). The tree
-    special-cases things within an app - namely, root nodes and leaf nodes
-    ignore dependencies to other apps.
+    A node should be a tuple: (namespace_path, migration_name). The tree
+    special-cases things within an namespace - namely, root nodes and leaf nodes
+    ignore dependencies to other namespaces.
     """
 
     def __init__(self):
@@ -239,31 +239,31 @@ class MigrationGraph:
                 ]
         return visited
 
-    def root_nodes(self, app=None):
+    def root_nodes(self, namespace=None):
         """
         Return all root nodes - that is, nodes with no dependencies inside
-        their app. These are the starting point for an app.
+        their namespace. These are the starting point for an namespace.
         """
         roots = set()
         for node in self.nodes:
             if all(key[0] != node[0] for key in self.node_map[node].parents) and (
-                not app or app == node[0]
+                not namespace or namespace == node[0]
             ):
                 roots.add(node)
         return sorted(roots)
 
-    def leaf_nodes(self, app=None):
+    def leaf_nodes(self, namespace=None):
         """
-        Return all leaf nodes - that is, nodes with no dependents in their app.
-        These are the "most current" version of an app's schema.
-        Having more than one per app is technically an error, but one that
+        Return all leaf nodes - that is, nodes with no dependents in their namespace.
+        These are the "most current" version of an namespace's schema.
+        Having more than one per namespace is technically an error, but one that
         gets handled further up, in the interactive command - it's usually the
         result of a VCS merge and needs some user input.
         """
         leaves = set()
         for node in self.nodes:
             if all(key[0] != node[0] for key in self.node_map[node].children) and (
-                not app or app == node[0]
+                not namespace or namespace == node[0]
             ):
                 leaves.add(node)
         return sorted(leaves)
@@ -313,7 +313,7 @@ class MigrationGraph:
                     plan.add(migration)
         return list(plan)
 
-    def make_state(self, nodes=None, at_end=True, real_apps=None):
+    def make_state(self, nodes=None, at_end=True, real_namespaces=None):
         """
         Given a migration node or nodes, return a complete ProjectState for it.
         If at_end is False, return the state before the migration has run.
@@ -327,7 +327,7 @@ class MigrationGraph:
         if not isinstance(nodes[0], tuple):
             nodes = [nodes]
         plan = self._generate_plan(nodes, at_end)
-        project_state = ProjectState(real_apps=real_apps)
+        project_state = ProjectState(real_namespaces=real_namespaces)
         for node in plan:
             project_state = self.nodes[node].mutate_state(project_state, preserve=False)
         return project_state

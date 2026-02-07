@@ -2,7 +2,7 @@ from pathlib import Path
 
 from asgiref.local import Local
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.utils.autoreload import is_django_module
 
 
@@ -14,7 +14,7 @@ def watch_for_translation_changes(sender, **kwargs):
         directories = [Path("locale")]
         directories.extend(
             Path(config.path) / "locale"
-            for config in apps.get_app_configs()
+            for config in namespaces.get_namespace_configs()
             if not is_django_module(config.module)
         )
         directories.extend(Path(p) for p in settings.LOCALE_PATHS)

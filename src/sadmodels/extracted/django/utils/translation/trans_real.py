@@ -9,7 +9,7 @@ import warnings
 
 from asgiref.local import Local
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.conf.locale import LANG_INFO
 from sadmodels.extracted.django.core.exceptions import AppRegistryNotReady
@@ -168,7 +168,7 @@ class DjangoTranslation(gettext_module.GNUTranslations):
                 translation = self._new_gnu_trans(localedir)
                 self.merge(translation)
         else:
-            self._add_installed_apps_translations()
+            self._add_installed_namespaces_translations()
 
         self._add_local_translations()
         if (
@@ -211,18 +211,18 @@ class DjangoTranslation(gettext_module.GNUTranslations):
         translation = self._new_gnu_trans(localedir)
         self.merge(translation)
 
-    def _add_installed_apps_translations(self):
-        """Merge translations from each installed app."""
+    def _add_installed_namespaces_translations(self):
+        """Merge translations from each installed namespace."""
         try:
-            app_configs = reversed(apps.get_app_configs())
+            namespace_configs = reversed(namespaces.get_namespace_configs())
         except AppRegistryNotReady:
             raise AppRegistryNotReady(
                 "The translation infrastructure cannot be initialized before the "
-                "apps registry is ready. Check that you don't make non-lazy "
+                "namespaces registry is ready. Check that you don't make non-lazy "
                 "gettext calls at import time."
             )
-        for app_config in app_configs:
-            localedir = os.path.join(app_config.path, "locale")
+        for namespace_config in namespace_configs:
+            localedir = os.path.join(namespace_config.path, "locale")
             if os.path.exists(localedir):
                 translation = self._new_gnu_trans(localedir)
                 self.merge(translation)
@@ -454,12 +454,12 @@ def all_locale_paths():
     globalpath = os.path.join(
         os.path.dirname(sys.modules[settings.__module__].__file__), "locale"
     )
-    app_paths = []
-    for app_config in apps.get_app_configs():
-        locale_path = os.path.join(app_config.path, "locale")
+    namespace_paths = []
+    for namespace_config in namespaces.get_namespace_configs():
+        locale_path = os.path.join(namespace_config.path, "locale")
         if os.path.exists(locale_path):
-            app_paths.append(locale_path)
-    return [globalpath, *settings.LOCALE_PATHS, *app_paths]
+            namespace_paths.append(locale_path)
+    return [globalpath, *settings.LOCALE_PATHS, *namespace_paths]
 
 
 @functools.lru_cache(maxsize=1000)

@@ -14,7 +14,7 @@ class FieldDoesNotExist(Exception):
 
 
 class AppRegistryNotReady(Exception):
-    """The django.apps registry is not populated yet"""
+    """The django.namespaces registry is not populated yet"""
 
     pass
 

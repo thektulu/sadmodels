@@ -2,7 +2,7 @@ import bisect
 import copy
 from collections import defaultdict
 
-from sadmodels.extracted.django.apps import apps
+from sadmodels.extracted.django.namespaces import namespaces
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from sadmodels.extracted.django.core.signals import setting_changed
@@ -41,14 +41,14 @@ DEFAULT_NAMES = (
     "permissions",
     "get_latest_by",
     "order_with_respect_to",
-    "app_label",
+    "namespace",
     "db_tablespace",
     "abstract",
     "managed",
     "proxy",
     "swappable",
     "auto_created",
-    "apps",
+    "namespaces",
     "default_permissions",
     "select_on_save",
     "default_related_name",
@@ -110,9 +110,9 @@ class Options:
     }
     REVERSE_PROPERTIES = {"related_objects", "fields_map", "_relation_tree"}
 
-    default_apps = apps
+    default_namespaces = namespaces
 
-    def __init__(self, meta, app_label=None):
+    def __init__(self, meta, namespace=None):
         self._get_fields_cache = {}
         self.local_fields = []
         self.local_many_to_many = []
@@ -134,7 +134,7 @@ class Options:
         self.default_permissions = ("add", "change", "delete", "view")
         self.permissions = []
         self.object_name = None
-        self.app_label = app_label
+        self.namespace = namespace
         self.get_latest_by = None
         self.order_with_respect_to = None
         self.db_tablespace = settings.DEFAULT_TABLESPACE
@@ -164,23 +164,23 @@ class Options:
         # from *other* models. Needed for some admin checks. Internal use only.
         self.related_fkey_lookups = []
 
-        # A custom app registry to use, if you're making a separate model set.
-        self.apps = self.default_apps
+        # A custom namespace registry to use, if you're making a separate model set.
+        self.namespaces = self.default_namespaces
 
         self.default_related_name = None
 
     @property
     def label(self):
-        return "%s.%s" % (self.app_label, self.object_name)
+        return "%s.%s" % (self.namespace, self.object_name)
 
     @property
     def label_lower(self):
-        return "%s.%s" % (self.app_label, self.model_name)
+        return "%s.%s" % (self.namespace, self.model_name)
 
     @property
-    def app_config(self):
-        # Don't go through get_app_config to avoid triggering imports.
-        return self.apps.app_configs.get(self.app_label)
+    def namespace_config(self):
+        # Don't go through get_namespace_config to avoid triggering imports.
+        return self.namespaces.namespace_configs.get(self.namespace)
 
     def contribute_to_class(self, cls, name):
         from sadmodels.extracted.django.db import connection
@@ -238,9 +238,9 @@ class Options:
             self.verbose_name_plural = format_lazy("{}s", self.verbose_name)
         del self.meta
 
-        # If the db_table wasn't provided, use the app_label + model_name.
+        # If the db_table wasn't provided, use the namespace + model_name.
         if not self.db_table:
-            self.db_table = "%s_%s" % (self.app_label, self.model_name)
+            self.db_table = "%s_%s" % (self.namespace, self.model_name)
             self.db_table = truncate_name(
                 self.db_table, connection.ops.max_name_length()
             )
@@ -250,7 +250,7 @@ class Options:
 
     def _format_names(self, objs):
         """App label/class name interpolation for object names."""
-        names = {"app_label": self.app_label.lower(), "class": self.model_name}
+        names = {"namespace": self.namespace.lower(), "class": self.model_name}
         new_objs = []
         for obj in objs:
             obj = obj.clone()
@@ -260,15 +260,15 @@ class Options:
 
     def _get_default_pk_class(self):
         pk_class_path = getattr(
-            self.app_config,
+            self.namespace_config,
             "default_auto_field",
             settings.DEFAULT_AUTO_FIELD,
         )
-        if self.app_config and self.app_config._is_default_auto_field_overridden:
-            app_config_class = type(self.app_config)
+        if self.namespace_config and self.namespace_config._is_default_auto_field_overridden:
+            namespace_config_class = type(self.namespace_config)
             source = (
-                f"{app_config_class.__module__}."
-                f"{app_config_class.__qualname__}.default_auto_field"
+                f"{namespace_config_class.__module__}."
+                f"{namespace_config_class.__qualname__}.default_auto_field"
             )
         else:
             source = "DEFAULT_AUTO_FIELD"
@@ -297,7 +297,7 @@ class Options:
 
     def _prepare(self, model):
         if self.order_with_respect_to:
-            # The app registry will not be ready at this point, so we cannot
+            # The namespace registry will not be ready at this point, so we cannot
             # use get_field().
             query = self.order_with_respect_to
             try:
@@ -439,7 +439,7 @@ class Options:
                 try:
                     swapped_label, swapped_object = swapped_for.split(".")
                 except ValueError:
-                    # setting not in the format app_label.model_name
+                    # setting not in the format namespace.model_name
                     # raising ImproperlyConfigured here causes problems with
                     # test cleanup code - instead it is raised in
                     # get_user_model or as part of validation.
@@ -682,11 +682,11 @@ class Options:
             # (expensive) we prefer checking if the field is a forward field.
             return self._forward_fields_map[field_name]
         except KeyError:
-            # If the app registry is not ready, reverse fields are
+            # If the namespace registry is not ready, reverse fields are
             # unavailable, therefore we throw a FieldDoesNotExist exception.
-            if not self.apps.models_ready:
+            if not self.namespaces.models_ready:
                 raise FieldDoesNotExist(
-                    "%s has no field named '%s'. The app cache isn't ready yet, "
+                    "%s has no field named '%s'. The namespace cache isn't ready yet, "
                     "so if this is an auto-created related field, it won't "
                     "be available yet." % (self.object_name, field_name)
                 )
@@ -815,12 +815,12 @@ class Options:
         """
         This method is used by each model to find its reverse objects. As this
         method is very expensive and is accessed frequently (it looks up every
-        field in a model, in every app), it is computed on first access and
+        field in a model, in every namespace), it is computed on first access and
         then is set as a property on every model.
         """
         related_objects_graph = defaultdict(list)
 
-        all_models = self.apps.get_models(include_auto_created=True)
+        all_models = self.namespaces.get_models(include_auto_created=True)
         for model in all_models:
             opts = model._meta
             # Abstract model's fields are copied to child models, hence we will
@@ -856,7 +856,7 @@ class Options:
         return self._populate_directed_relation_graph()
 
     def _expire_cache(self, forward=True, reverse=True):
-        # This method is usually called by apps.cache_clear(), when the
+        # This method is usually called by namespaces.cache_clear(), when the
         # registry is finalized, or when a new field is added.
         if forward:
             for cache_key in self.FORWARD_PROPERTIES:
@@ -950,7 +950,7 @@ class Options:
                         parent_fields.add(obj)
 
         if reverse and not self.proxy:
-            # Tree is computed once and cached until the app cache is expired.
+            # Tree is computed once and cached until the namespace cache is expired.
             # It is composed of a list of fields pointing to the current model
             # from other models.
             all_fields = self._relation_tree
