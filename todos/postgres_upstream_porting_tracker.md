@@ -65,6 +65,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_basic_arithmetic_ported.py` (`BasicExpressionsTests` arithmetic/query excerpts: `test_filter_inter_attribute`, `test_update`, `test_arithmetic`, `test_order_of_operations`, `test_parenthesis_priority`)
   - `tests/compiler_ported/test_expressions_subquery_exists_ported.py` (`test_exist_single_field_output_field`, `test_subquery`, `test_subquery_eq`, `test_in_subquery` excerpts)
   - `tests/compiler_ported/test_expressions_numeric_ported.py` (`ExpressionsNumericTests` excerpts: `test_fill_with_value_from_same_object`, `test_increment_value`, `test_filter_not_equals_other_field`, `test_complex_expressions`, `test_decimal_expression`)
+  - `tests/compiler_ported/test_expressions_negated_ported.py` (`NegatedExpressionTests` excerpts: `test_invert`, `test_filter`, `test_values`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
@@ -96,3 +97,4 @@ Porting rule:
   - `Concat` translation remains hard-cut in SQLAlchemy compiler path (`Unsupported Func 'ConcatPair'`).
   - `~Exists(...)` annotation negation is currently lost in SQLAlchemy compiler path (negated annotation matches non-negated result).
   - model instance `save()` updates with `F()` arithmetic currently hit update hard-cut (`Related model updates are not supported`) in SQLAlchemy compiler path.
+  - negation wrappers on `F()` / `Value()` are currently ignored in SQLAlchemy compiler path (`~F(...)` / `~Value(...)` behave like identity in query translation).
