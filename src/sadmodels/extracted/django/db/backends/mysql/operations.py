@@ -1,6 +1,6 @@
 import uuid
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.db.backends.base.operations import BaseDatabaseOperations
 from sadmodels.extracted.django.db.backends.utils import split_tzname_delta
 from sadmodels.extracted.django.db.models import Exists, ExpressionWrapper, Lookup
@@ -90,7 +90,7 @@ class DatabaseOperations(BaseDatabaseOperations):
         return f"{sign}{offset}" if offset else tzname
 
     def _convert_sql_to_tz(self, sql, params, tzname):
-        if tzname and settings.USE_TZ and self.connection.timezone_name != tzname:
+        if tzname and get_use_tz() and self.connection.timezone_name != tzname:
             return f"CONVERT_TZ({sql}, %s, %s)", (
                 *params,
                 self.connection.timezone_name,
@@ -237,7 +237,7 @@ class DatabaseOperations(BaseDatabaseOperations):
 
         # MySQL doesn't support tz-aware datetimes
         if timezone.is_aware(value):
-            if settings.USE_TZ:
+            if get_use_tz():
                 value = timezone.make_naive(value, self.connection.timezone)
             else:
                 raise ValueError(
@@ -285,7 +285,7 @@ class DatabaseOperations(BaseDatabaseOperations):
         if internal_type == "BooleanField":
             converters.append(self.convert_booleanfield_value)
         elif internal_type == "DateTimeField":
-            if settings.USE_TZ:
+            if get_use_tz():
                 converters.append(self.convert_datetimefield_value)
         elif internal_type == "UUIDField":
             converters.append(self.convert_uuidfield_value)

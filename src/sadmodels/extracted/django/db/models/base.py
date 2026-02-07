@@ -9,13 +9,13 @@ from asgiref.sync import sync_to_async
 
 import sadmodels.extracted.django as django
 from sadmodels.runtime import (
+    get_absolute_url_overrides,
     get_configured_namespace_config,
     get_module_declared_namespace,
     has_configured_namespaces,
     validate_namespace_name,
 )
 from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core import checks
 from sadmodels.extracted.django.core.exceptions import (
     NON_FIELD_ERRORS,
@@ -481,7 +481,7 @@ class ModelBase(type):
                 ", ".join(f.name for f in opts.fields),
             )
 
-        get_absolute_url_override = settings.ABSOLUTE_URL_OVERRIDES.get(
+        get_absolute_url_override = get_absolute_url_overrides().get(
             opts.label_lower
         )
         if get_absolute_url_override:

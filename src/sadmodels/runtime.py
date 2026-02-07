@@ -1,14 +1,31 @@
 from __future__ import annotations
 
+import copy
 import inspect
 import re
 import sys
 from collections import OrderedDict
+from dataclasses import dataclass
 from importlib import import_module
 from types import ModuleType
 from typing import Mapping
 
 _NAMESPACE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+@dataclass
+class RuntimeConfig:
+    databases: dict[str, dict[str, object]]
+    database_routers: list[object]
+    use_tz: bool
+    time_zone: str
+    default_auto_field: str
+    default_tablespace: str
+    default_index_tablespace: str
+    absolute_url_overrides: dict[str, object]
+    auth_user_model: str
+    debug: bool
+    test_non_serialized_namespaces: list[str]
 
 
 class NamespaceConfig:
@@ -22,9 +39,7 @@ class NamespaceConfig:
 
     @property
     def default_auto_field(self) -> str:
-        from sadmodels.extracted.django.conf import settings
-
-        return settings.DEFAULT_AUTO_FIELD
+        return get_default_auto_field()
 
     @property
     def _is_default_auto_field_overridden(self) -> bool:
@@ -62,6 +77,21 @@ class SadRuntime:
 
 
 _runtime: SadRuntime | None = None
+_configured = False
+_disabled_migration_namespaces: set[str] = set()
+_config = RuntimeConfig(
+    databases={},
+    database_routers=[],
+    use_tz=True,
+    time_zone="America/Chicago",
+    default_auto_field="sadmodels.extracted.django.db.models.BigAutoField",
+    default_tablespace="",
+    default_index_tablespace="",
+    absolute_url_overrides={},
+    auth_user_model="auth.User",
+    debug=False,
+    test_non_serialized_namespaces=[],
+)
 
 
 def validate_namespace_name(namespace: str) -> None:
@@ -94,6 +124,30 @@ def _normalize_namespace_config(
     )
 
 
+def _copy_databases(
+    databases: Mapping[str, Mapping[str, object]],
+) -> dict[str, dict[str, object]]:
+    copied: dict[str, dict[str, object]] = {}
+    for alias, conf in databases.items():
+        copied[alias] = copy.deepcopy(dict(conf))
+    return copied
+
+
+def _reset_db_runtime_state() -> None:
+    try:
+        from sadmodels.extracted.django.db import connections, router
+    except Exception:
+        return
+    try:
+        connections.close_all()
+    except Exception:
+        pass
+    connections._settings = None
+    connections.__dict__.pop("settings", None)
+    router._routers = None
+    router.__dict__.pop("routers", None)
+
+
 def configure(
     *,
     namespaces: Mapping[str, NamespaceConfig | type[NamespaceConfig]],
@@ -102,52 +156,51 @@ def configure(
     use_tz: bool | None = None,
     time_zone: str | None = None,
     default_auto_field: str | None = None,
+    default_tablespace: str | None = None,
+    default_index_tablespace: str | None = None,
+    absolute_url_overrides: Mapping[str, object] | None = None,
+    auth_user_model: str | None = None,
+    database_routers: list[object] | None = None,
+    debug: bool | None = None,
+    test_non_serialized_namespaces: list[str] | None = None,
 ) -> SadRuntime:
-    global _runtime
-    from sadmodels.extracted.django.conf import settings
+    global _runtime, _configured, _disabled_migration_namespaces
 
     normalized: OrderedDict[str, NamespaceConfig] = OrderedDict()
     for namespace, value in namespaces.items():
         validate_namespace_name(namespace)
         normalized[namespace] = _normalize_namespace_config(namespace, value)
 
-    migration_modules: dict[str, str] = {}
-    for namespace, config in normalized.items():
-        if config.migrations_module:
-            migration_modules[namespace] = config.migrations_module
-        elif default_migrations:
-            migration_modules[namespace] = f"{default_migrations}.{namespace}"
+    if not _configured and databases is None:
+        raise TypeError("configure(...): 'databases' is required on first configure().")
 
-    if not settings.configured:
-        if databases is None:
-            raise TypeError("configure(...): 'databases' is required on first configure().")
-        configure_kwargs: dict[str, object] = {
-            "DATABASES": databases,
-            "INSTALLED_NAMESPACES": list(normalized.keys()),
-            "MIGRATION_MODULES": migration_modules,
-        }
-        if use_tz is not None:
-            configure_kwargs["USE_TZ"] = use_tz
-        if time_zone is not None:
-            configure_kwargs["TIME_ZONE"] = time_zone
-        if default_auto_field is not None:
-            configure_kwargs["DEFAULT_AUTO_FIELD"] = default_auto_field
-        settings.configure(**configure_kwargs)
-    else:
-        settings.INSTALLED_NAMESPACES = list(normalized.keys())
-        settings.MIGRATION_MODULES = migration_modules
-        if databases is not None:
-            settings.DATABASES = databases
-        if use_tz is not None:
-            settings.USE_TZ = use_tz
-        if time_zone is not None:
-            settings.TIME_ZONE = time_zone
-        if default_auto_field is not None:
-            settings.DEFAULT_AUTO_FIELD = default_auto_field
+    if databases is not None:
+        _config.databases = _copy_databases(databases)
+    if use_tz is not None:
+        _config.use_tz = use_tz
+    if time_zone is not None:
+        _config.time_zone = time_zone
+    if default_auto_field is not None:
+        _config.default_auto_field = default_auto_field
+    if default_tablespace is not None:
+        _config.default_tablespace = default_tablespace
+    if default_index_tablespace is not None:
+        _config.default_index_tablespace = default_index_tablespace
+    if absolute_url_overrides is not None:
+        _config.absolute_url_overrides = dict(absolute_url_overrides)
+    if auth_user_model is not None:
+        _config.auth_user_model = auth_user_model
+    if database_routers is not None:
+        _config.database_routers = list(database_routers)
+    if debug is not None:
+        _config.debug = debug
+    if test_non_serialized_namespaces is not None:
+        _config.test_non_serialized_namespaces = list(test_non_serialized_namespaces)
 
-    _runtime = SadRuntime(
-        normalized, default_migrations=default_migrations
-    )
+    _runtime = SadRuntime(normalized, default_migrations=default_migrations)
+    _configured = True
+    _disabled_migration_namespaces = set()
+    _reset_db_runtime_state()
     return _runtime
 
 
@@ -185,6 +238,10 @@ def get_runtime() -> SadRuntime | None:
     return _runtime
 
 
+def is_configured() -> bool:
+    return _configured
+
+
 def has_configured_namespaces() -> bool:
     return _runtime is not None and bool(_runtime.namespace_configs)
 
@@ -199,6 +256,63 @@ def get_default_migrations() -> str | None:
     if _runtime is None:
         return None
     return _runtime.default_migrations
+
+
+def set_disabled_migration_namespaces(namespaces: set[str]) -> None:
+    global _disabled_migration_namespaces
+    _disabled_migration_namespaces = set(namespaces)
+
+
+def get_disabled_migration_namespaces() -> set[str]:
+    return set(_disabled_migration_namespaces)
+
+
+def get_databases() -> dict[str, dict[str, object]]:
+    if not _configured:
+        raise RuntimeError(
+            "sadmodels is not configured. Call sadmodels.configure(databases=..., namespaces=...) first."
+        )
+    return _config.databases
+
+
+def get_database_routers() -> list[object]:
+    return _config.database_routers
+
+
+def get_use_tz() -> bool:
+    return _config.use_tz
+
+
+def get_time_zone() -> str:
+    return _config.time_zone
+
+
+def get_default_auto_field() -> str:
+    return _config.default_auto_field
+
+
+def get_default_tablespace() -> str:
+    return _config.default_tablespace
+
+
+def get_default_index_tablespace() -> str:
+    return _config.default_index_tablespace
+
+
+def get_absolute_url_overrides() -> dict[str, object]:
+    return _config.absolute_url_overrides
+
+
+def get_auth_user_model() -> str:
+    return _config.auth_user_model
+
+
+def get_debug() -> bool:
+    return _config.debug
+
+
+def get_test_non_serialized_namespaces() -> list[str]:
+    return _config.test_non_serialized_namespaces
 
 
 def get_module_declared_namespace(module_name: str) -> str | None:

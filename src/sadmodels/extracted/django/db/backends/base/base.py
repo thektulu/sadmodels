@@ -9,7 +9,7 @@ import zoneinfo
 from collections import deque
 from contextlib import contextmanager
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_debug, get_time_zone, get_use_tz
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.db import DEFAULT_DB_ALIAS, DatabaseError, NotSupportedError
 from sadmodels.extracted.django.db.backends import utils
@@ -147,7 +147,7 @@ class BaseDatabaseWrapper:
         Django uses may be constrained by the requirements of other users of
         the database.
         """
-        if not settings.USE_TZ:
+        if not get_use_tz():
             return None
         elif self.settings_dict["TIME_ZONE"] is None:
             return datetime.UTC
@@ -159,8 +159,8 @@ class BaseDatabaseWrapper:
         """
         Name of the time zone of the database connection.
         """
-        if not settings.USE_TZ:
-            return settings.TIME_ZONE
+        if not get_use_tz():
+            return get_time_zone()
         elif self.settings_dict["TIME_ZONE"] is None:
             return "UTC"
         else:
@@ -168,7 +168,7 @@ class BaseDatabaseWrapper:
 
     @property
     def queries_logged(self):
-        return self.force_debug_cursor or settings.DEBUG
+        return self.force_debug_cursor or get_debug()
 
     @property
     def queries(self):
@@ -261,7 +261,7 @@ class BaseDatabaseWrapper:
         self.run_on_commit = []
 
     def check_settings(self):
-        if self.settings_dict["TIME_ZONE"] is not None and not settings.USE_TZ:
+        if self.settings_dict["TIME_ZONE"] is not None and not get_use_tz():
             raise ImproperlyConfigured(
                 "Connection '%s' cannot set TIME_ZONE because USE_TZ is False."
                 % self.alias

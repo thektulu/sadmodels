@@ -10,7 +10,7 @@ import os
 import platform
 from contextlib import contextmanager
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.db import IntegrityError
 from sadmodels.extracted.django.db.backends.base.base import BaseDatabaseWrapper
@@ -323,7 +323,7 @@ class DatabaseWrapper(BaseDatabaseWrapper):
         cursor.execute(
             "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS'"
             " NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF'"
-            + (" TIME_ZONE = 'UTC'" if settings.USE_TZ else "")
+            + (" TIME_ZONE = 'UTC'" if get_use_tz() else "")
         )
         cursor.close()
         if "operators" not in self.__dict__:
@@ -421,7 +421,7 @@ class OracleParam:
     def __init__(self, param, cursor, strings_only=False):
         # With raw SQL queries, datetimes can reach this function
         # without being converted by DateTimeField.get_db_prep_value.
-        if settings.USE_TZ and (
+        if get_use_tz() and (
             isinstance(param, datetime.datetime)
             and not isinstance(param, Oracle_datetime)
         ):

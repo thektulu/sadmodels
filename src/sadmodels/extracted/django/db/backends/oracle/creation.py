@@ -1,6 +1,6 @@
 import sys
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_databases
 from sadmodels.extracted.django.db import DatabaseError
 from sadmodels.extracted.django.db.backends.base.creation import BaseDatabaseCreation
 from sadmodels.extracted.django.utils.crypto import get_random_string
@@ -21,7 +21,7 @@ class DatabaseCreation(BaseDatabaseCreation):
         For Oracle, the only connection that can be used for that purpose
         is the main (non-test) connection.
         """
-        settings_dict = settings.DATABASES[self.connection.alias]
+        settings_dict = get_databases()[self.connection.alias]
         user = settings_dict.get("SAVED_USER") or settings_dict["USER"]
         password = settings_dict.get("SAVED_PASSWORD") or settings_dict["PASSWORD"]
         settings_dict = {**settings_dict, "USER": user, "PASSWORD": password}
@@ -135,7 +135,7 @@ class DatabaseCreation(BaseDatabaseCreation):
         is also needed for cleanup when testing is completed, so save its
         credentials in the SAVED_USER/SAVED_PASSWORD key in the settings dict.
         """
-        real_settings = settings.DATABASES[self.connection.alias]
+        real_settings = get_databases()[self.connection.alias]
         real_settings["SAVED_USER"] = self.connection.settings_dict["SAVED_USER"] = (
             self.connection.settings_dict["USER"]
         )

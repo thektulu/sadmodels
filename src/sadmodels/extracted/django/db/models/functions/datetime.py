@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.db.models.expressions import Func
 from sadmodels.extracted.django.db.models.fields import (
     DateField,
@@ -30,7 +30,7 @@ class TimezoneMixin:
         # database as 2016-01-01 01:00:00 +00:00. Any results should be
         # based on the input datetime not the stored datetime.
         tzname = None
-        if settings.USE_TZ:
+        if get_use_tz():
             if self.tzinfo is None:
                 tzname = timezone.get_current_timezone_name()
             else:
@@ -345,7 +345,7 @@ class TruncBase(TimezoneMixin, Transform):
 
     def convert_value(self, value, expression, connection):
         if isinstance(self.output_field, DateTimeField):
-            if not settings.USE_TZ:
+            if not get_use_tz():
                 pass
             elif value is not None:
                 value = value.replace(tzinfo=None)

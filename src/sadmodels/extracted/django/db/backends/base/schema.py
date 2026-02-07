@@ -3,7 +3,7 @@ import operator
 from datetime import datetime
 from itertools import chain
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_default_index_tablespace
 from sadmodels.extracted.django.core.exceptions import FieldError
 from sadmodels.extracted.django.db.backends.ddl_references import (
     Columns,
@@ -1542,8 +1542,8 @@ class BaseDatabaseSchemaEditor:
         if db_tablespace is None:
             if len(fields) == 1 and fields[0].db_tablespace:
                 db_tablespace = fields[0].db_tablespace
-            elif settings.DEFAULT_INDEX_TABLESPACE:
-                db_tablespace = settings.DEFAULT_INDEX_TABLESPACE
+            elif get_default_index_tablespace():
+                db_tablespace = get_default_index_tablespace()
             elif model._meta.db_tablespace:
                 db_tablespace = model._meta.db_tablespace
         if db_tablespace is not None:

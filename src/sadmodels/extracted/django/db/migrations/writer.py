@@ -2,6 +2,7 @@ import os
 import re
 from importlib import import_module
 
+from sadmodels.runtime import get_auth_user_model
 from sadmodels.extracted.django import get_version
 
 # SettingsReference imported for backwards compatibility in Django 2.2.
@@ -148,11 +149,14 @@ class MigrationWriter:
         dependencies = []
         for dependency in self.migration.dependencies:
             if dependency[0] == "__setting__":
+                if dependency[1] != "AUTH_USER_MODEL":
+                    raise ValueError(
+                        "Unsupported swappable setting dependency: %s" % dependency[1]
+                    )
                 dependencies.append(
-                    "        migrations.swappable_dependency(settings.%s),"
-                    % dependency[1]
+                    "        migrations.swappable_dependency(%r),"
+                    % get_auth_user_model()
                 )
-                imports.add("from sadmodels.extracted.django.conf import settings")
             else:
                 dependencies.append("        %s," % self.serialize(dependency)[0])
         items["dependencies"] = (

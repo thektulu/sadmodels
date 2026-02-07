@@ -6,7 +6,7 @@ from itertools import chain
 
 import sqlparse
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.db import NotSupportedError, transaction
 from sadmodels.extracted.django.db.models.expressions import Col
 from sadmodels.extracted.django.db.models.fields.composite import CompositePrimaryKey
@@ -663,7 +663,7 @@ class BaseDatabaseOperations:
         else:
             first = datetime.datetime(value, 1, 1)
             second = datetime.datetime(value, 12, 31, 23, 59, 59, 999999)
-        if settings.USE_TZ:
+        if get_use_tz():
             tz = timezone.get_current_timezone()
             first = timezone.make_aware(first, tz)
             second = timezone.make_aware(second, tz)

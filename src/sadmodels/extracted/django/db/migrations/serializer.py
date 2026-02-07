@@ -12,6 +12,7 @@ import types
 import uuid
 import zoneinfo
 
+from sadmodels.runtime import get_auth_user_model
 from sadmodels.extracted.django.conf import SettingsReference
 from sadmodels.extracted.django.db import models
 from sadmodels.extracted.django.db.migrations.operations.base import Operation
@@ -316,9 +317,9 @@ class SetSerializer(BaseUnorderedSequenceSerializer):
 
 class SettingsReferenceSerializer(BaseSerializer):
     def serialize(self):
-        return "settings.%s" % self.value.setting_name, {
-            "from sadmodels.extracted.django.conf import settings"
-        }
+        if self.value.setting_name == "AUTH_USER_MODEL":
+            return repr(get_auth_user_model()), set()
+        return repr(str(self.value)), set()
 
 
 class TupleSerializer(BaseSequenceSerializer):

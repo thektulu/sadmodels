@@ -5,7 +5,7 @@ from enum import Enum
 from graphlib import TopologicalSorter
 from itertools import chain
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_auth_user_model
 from sadmodels.extracted.django.db import models
 from sadmodels.extracted.django.db.migrations import operations
 from sadmodels.extracted.django.db.migrations.migration import Migration
@@ -571,7 +571,7 @@ class MigrationAutodetector:
                 model_state.options.get("swappable")
                 or "AbstractUser" in base_names
                 or "AbstractBaseUser" in base_names
-                or settings.AUTH_USER_MODEL.lower() == string_version.lower()
+                or get_auth_user_model().lower() == string_version.lower()
             ):
                 return ("___" + item[0], "___" + item[1])
         except LookupError:

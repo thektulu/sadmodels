@@ -5,6 +5,7 @@ from importlib import import_module, reload
 from sadmodels.runtime import (
     get_configured_namespace_config,
     get_default_migrations,
+    get_disabled_migration_namespaces,
     get_runtime,
     has_configured_namespaces,
 )
@@ -73,6 +74,8 @@ class MigrationLoader:
             raise LookupError(
                 f"Unknown namespace '{namespace}'. Configure it via sadmodels.configure(...)."
             )
+        if namespace in get_disabled_migration_namespaces():
+            return None, True
         if runtime_namespace_config.migrations_module:
             return runtime_namespace_config.migrations_module, True
         default_migrations = get_default_migrations()

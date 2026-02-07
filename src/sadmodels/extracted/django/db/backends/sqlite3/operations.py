@@ -5,7 +5,7 @@ import uuid
 from functools import lru_cache
 from itertools import chain
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.core.exceptions import FieldError
 from sadmodels.extracted.django.db import DatabaseError, NotSupportedError, models
 from sadmodels.extracted.django.db.backends.base.operations import BaseDatabaseOperations
@@ -84,7 +84,7 @@ class DatabaseOperations(BaseDatabaseOperations):
         )
 
     def _convert_tznames_to_sql(self, tzname):
-        if tzname and settings.USE_TZ:
+        if tzname and get_use_tz():
             return tzname, self.connection.timezone_name
         return None, None
 
@@ -243,7 +243,7 @@ class DatabaseOperations(BaseDatabaseOperations):
 
         # SQLite doesn't support tz-aware datetimes
         if timezone.is_aware(value):
-            if settings.USE_TZ:
+            if get_use_tz():
                 value = timezone.make_naive(value, self.connection.timezone)
             else:
                 raise ValueError(
@@ -284,7 +284,7 @@ class DatabaseOperations(BaseDatabaseOperations):
         if value is not None:
             if not isinstance(value, datetime.datetime):
                 value = parse_datetime(value)
-            if settings.USE_TZ and not timezone.is_aware(value):
+            if get_use_tz() and not timezone.is_aware(value):
                 value = timezone.make_aware(value, self.connection.timezone)
         return value
 

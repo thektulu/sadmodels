@@ -13,7 +13,7 @@ from weakref import ref as weak_ref
 from asgiref.sync import sync_to_async
 
 import sadmodels.extracted.django as django
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.core import exceptions
 from sadmodels.extracted.django.db import (
     DJANGO_VERSION_PICKLE_KEY,
@@ -1583,7 +1583,7 @@ class QuerySet(AltersData):
             )
         if order not in ("ASC", "DESC"):
             raise ValueError("'order' must be either 'ASC' or 'DESC'.")
-        if settings.USE_TZ:
+        if get_use_tz():
             if tzinfo is None:
                 tzinfo = timezone.get_current_timezone()
         else:

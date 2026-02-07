@@ -5,6 +5,7 @@ import warnings
 from collections import Counter, defaultdict
 from functools import partial
 
+from sadmodels.runtime import is_configured
 from sadmodels.extracted.django.core.exceptions import AppRegistryNotReady, ImproperlyConfigured
 
 from .config import NamespaceConfig
@@ -129,12 +130,10 @@ class Namespaces:
     def check_namespaces_ready(self):
         """Raise an exception if all namespaces haven't been imported yet."""
         if not self.apps_ready:
-            from sadmodels.extracted.django.conf import settings
-
-            # If "not ready" is due to unconfigured settings, accessing
-            # INSTALLED_NAMESPACES raises a more helpful ImproperlyConfigured
-            # exception.
-            settings.INSTALLED_NAMESPACES
+            if not is_configured():
+                raise ImproperlyConfigured(
+                    "sadmodels is not configured. Call sadmodels.configure(...) first."
+                )
             raise AppRegistryNotReady("Namespaces aren't loaded yet.")
 
     def check_models_ready(self):

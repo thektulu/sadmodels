@@ -3,8 +3,14 @@ import sys
 import warnings
 from io import StringIO
 
+from sadmodels.runtime import (
+    get_databases,
+    get_disabled_migration_namespaces,
+    get_runtime,
+    get_test_non_serialized_namespaces,
+    set_disabled_migration_namespaces,
+)
 from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.db import router
 from sadmodels.extracted.django.db.transaction import atomic
 from sadmodels.extracted.django.utils.deprecation import RemovedInDjango70Warning
@@ -74,16 +80,16 @@ class BaseDatabaseCreation:
         self._create_test_db(verbosity, autoclobber, keepdb)
 
         self.connection.close()
-        settings.DATABASES[self.connection.alias]["NAME"] = test_database_name
+        get_databases()[self.connection.alias]["NAME"] = test_database_name
         self.connection.settings_dict["NAME"] = test_database_name
 
+        old_disabled_namespaces = None
         try:
             if self.connection.settings_dict["TEST"]["MIGRATE"] is False:
-                # Disable migrations for all namespaces.
-                old_migration_modules = settings.MIGRATION_MODULES
-                settings.MIGRATION_MODULES = {
-                    namespace.label: None for namespace in namespaces.get_namespace_configs()
-                }
+                runtime = get_runtime()
+                old_disabled_namespaces = get_disabled_migration_namespaces()
+                configured = set(runtime.namespace_configs) if runtime is not None else set()
+                set_disabled_migration_namespaces(configured)
             # We report migrate messages at one level lower than that
             # requested. This ensures we don't get flooded with messages during
             # testing (unless you really ask to be flooded).
@@ -95,8 +101,8 @@ class BaseDatabaseCreation:
                 run_syncdb=True,
             )
         finally:
-            if self.connection.settings_dict["TEST"]["MIGRATE"] is False:
-                settings.MIGRATION_MODULES = old_migration_modules
+            if old_disabled_namespaces is not None:
+                set_disabled_migration_namespaces(old_disabled_namespaces)
 
         # We then serialize the current state of the database into a string
         # and store it on the connection. This slightly horrific process is so
@@ -151,7 +157,7 @@ class BaseDatabaseCreation:
                 if (
                     namespace_config.models_module is not None
                     and namespace_config.label in loader.migrated_namespaces
-                    and namespace_config.name not in settings.TEST_NON_SERIALIZED_APPS
+                    and namespace_config.name not in get_test_non_serialized_namespaces()
                 ):
                     for model in namespace_config.get_models():
                         if model._meta.can_migrate(
@@ -339,7 +345,7 @@ class BaseDatabaseCreation:
 
         # Restore the original database name
         if old_database_name is not None:
-            settings.DATABASES[self.connection.alias]["NAME"] = old_database_name
+            get_databases()[self.connection.alias]["NAME"] = old_database_name
             self.connection.settings_dict["NAME"] = old_database_name
 
     def _destroy_test_db(self, test_database_name, verbosity):
@@ -373,7 +379,8 @@ class BaseDatabaseCreation:
         module_or_class_name, _, name_to_mark = test_name.rpartition(".")
         test_namespace = test_name.split(".")[0]
         # Importing a test namespace that isn't installed raises RuntimeError.
-        if test_namespace in settings.INSTALLED_NAMESPACES:
+        runtime = get_runtime()
+        if runtime is not None and test_namespace in runtime.namespace_configs:
             try:
                 test_frame = import_string(module_or_class_name)
             except ImportError:

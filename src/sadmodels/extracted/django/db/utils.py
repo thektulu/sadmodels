@@ -1,7 +1,7 @@
 import pkgutil
 from importlib import import_module
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_database_routers
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 
 # For backwards compatibility with Django < 3.2
@@ -206,14 +206,14 @@ class ConnectionHandler(BaseConnectionHandler):
 class ConnectionRouter:
     def __init__(self, routers=None):
         """
-        If routers is not specified, default to settings.DATABASE_ROUTERS.
+        If routers is not specified, default to runtime-configured routers.
         """
         self._routers = routers
 
     @cached_property
     def routers(self):
         if self._routers is None:
-            self._routers = settings.DATABASE_ROUTERS
+            self._routers = get_database_routers()
         routers = []
         for r in self._routers:
             if isinstance(r, str):

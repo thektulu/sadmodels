@@ -3,7 +3,8 @@ import inspect
 from functools import partial
 
 from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import SettingsReference, settings
+from sadmodels.runtime import get_database_routers
+from sadmodels.extracted.django.conf import SettingsReference
 from sadmodels.extracted.django.core import checks, exceptions
 from sadmodels.extracted.django.db import connection, connections, router
 from sadmodels.extracted.django.db.backends import utils
@@ -1832,7 +1833,7 @@ class ManyToManyField(RelatedField):
                 clashing_obj = "%s.%s" % (opts.label, _get_field_name(model))
             else:
                 clashing_obj = model._meta.label
-            if settings.DATABASE_ROUTERS:
+            if get_database_routers():
                 error_class, error_id = checks.Warning, "fields.W344"
                 error_hint = (
                     "You have configured settings.DATABASE_ROUTERS. Verify "

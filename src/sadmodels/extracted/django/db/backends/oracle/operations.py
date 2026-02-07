@@ -2,7 +2,7 @@ import datetime
 import uuid
 from functools import lru_cache
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.db import NotSupportedError
 from sadmodels.extracted.django.db.backends.base.operations import BaseDatabaseOperations
 from sadmodels.extracted.django.db.backends.utils import split_tzname_delta, strip_quotes, truncate_name
@@ -134,7 +134,7 @@ END;
         return f"{sign}{offset}" if offset else tzname
 
     def _convert_sql_to_tz(self, sql, params, tzname):
-        if not (settings.USE_TZ and tzname):
+        if not (get_use_tz() and tzname):
             return sql, params
         if not self._tzname_re.match(tzname):
             raise ValueError("Invalid time zone name: %s" % tzname)
@@ -227,7 +227,7 @@ END;
         elif internal_type == "BooleanField":
             converters.append(self.convert_booleanfield_value)
         elif internal_type == "DateTimeField":
-            if settings.USE_TZ:
+            if get_use_tz():
                 converters.append(self.convert_datetimefield_value)
         elif internal_type == "DateField":
             converters.append(self.convert_datefield_value)
@@ -600,7 +600,7 @@ END;
 
         # oracledb doesn't support tz-aware datetimes
         if timezone.is_aware(value):
-            if settings.USE_TZ:
+            if get_use_tz():
                 value = timezone.make_naive(value, self.connection.timezone)
             else:
                 raise ValueError(

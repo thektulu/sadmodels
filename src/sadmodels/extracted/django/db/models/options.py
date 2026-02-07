@@ -2,9 +2,12 @@ import bisect
 import copy
 from collections import defaultdict
 
-from sadmodels.runtime import get_configured_namespace_config
+from sadmodels.runtime import (
+    get_configured_namespace_config,
+    get_default_auto_field,
+    get_default_tablespace,
+)
 from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
 from sadmodels.extracted.django.core.signals import setting_changed
 from sadmodels.extracted.django.db import connections
@@ -138,7 +141,7 @@ class Options:
         self.namespace = namespace
         self.get_latest_by = None
         self.order_with_respect_to = None
-        self.db_tablespace = settings.DEFAULT_TABLESPACE
+        self.db_tablespace = get_default_tablespace()
         self.required_db_features = []
         self.required_db_vendor = None
         self.meta = meta
@@ -266,7 +269,7 @@ class Options:
         pk_class_path = getattr(
             self.namespace_config,
             "default_auto_field",
-            settings.DEFAULT_AUTO_FIELD,
+            get_default_auto_field(),
         )
         if self.namespace_config and self.namespace_config._is_default_auto_field_overridden:
             namespace_config_class = type(self.namespace_config)

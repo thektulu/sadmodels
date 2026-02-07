@@ -1,7 +1,7 @@
 import json
 from functools import lru_cache, partial
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.db.backends.base.operations import BaseDatabaseOperations
 from sadmodels.extracted.django.db.backends.postgresql.compiler import InsertUnnest
 from sadmodels.extracted.django.db.backends.postgresql.psycopg_any import (
@@ -112,7 +112,7 @@ class DatabaseOperations(BaseDatabaseOperations):
         return tzname
 
     def _convert_sql_to_tz(self, sql, params, tzname):
-        if tzname and settings.USE_TZ:
+        if tzname and get_use_tz():
             tzname_param = self._prepare_tzname_delta(tzname)
             return f"{sql} AT TIME ZONE %s", (*params, tzname_param)
         return sql, params

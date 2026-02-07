@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from functools import partialmethod, total_ordering
 
 from sadmodels.extracted.django.namespaces import namespaces
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_default_index_tablespace, get_use_tz
 from sadmodels.extracted.django.core import checks, exceptions, validators
 from sadmodels.extracted.django.db import connection, connections, router
 from sadmodels.extracted.django.db.models.constants import LOOKUP_SEP
@@ -926,7 +926,7 @@ class Field(RegisterLookupMixin):
 
     @property
     def db_tablespace(self):
-        return self._db_tablespace or settings.DEFAULT_INDEX_TABLESPACE
+        return self._db_tablespace or get_default_index_tablespace()
 
     @property
     def db_returning(self):
@@ -1405,7 +1405,7 @@ class DateField(DateTimeCheckMixin, Field):
         if value is None:
             return value
         if isinstance(value, datetime.datetime):
-            if settings.USE_TZ and timezone.is_aware(value):
+            if get_use_tz() and timezone.is_aware(value):
                 # Convert aware datetimes to the default time zone
                 # before casting them to dates (#17742).
                 default_timezone = timezone.get_default_timezone()
@@ -1516,7 +1516,7 @@ class DateTimeField(DateField):
             return value
         if isinstance(value, datetime.date):
             value = datetime.datetime(value.year, value.month, value.day)
-            if settings.USE_TZ:
+            if get_use_tz():
                 # For backwards compatibility, interpret naive datetimes in
                 # local time. This won't work during DST change, but we can't
                 # do much about it, so we let the exceptions percolate up the
@@ -1576,7 +1576,7 @@ class DateTimeField(DateField):
     def get_prep_value(self, value):
         value = super().get_prep_value(value)
         value = self.to_python(value)
-        if value is not None and settings.USE_TZ and timezone.is_naive(value):
+        if value is not None and get_use_tz() and timezone.is_naive(value):
             # For backwards compatibility, interpret naive datetimes in local
             # time. This won't work during DST change, but we can't do much
             # about it, so we let the exceptions percolate up the call stack.

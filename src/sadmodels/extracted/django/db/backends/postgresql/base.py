@@ -10,7 +10,7 @@ import warnings
 from contextlib import contextmanager
 from functools import lru_cache
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_use_tz
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.db import DatabaseError as WrappedDatabaseError
 from sadmodels.extracted.django.db import connections
@@ -301,7 +301,7 @@ class DatabaseWrapper(BaseDatabaseWrapper):
             conn_params["port"] = settings_dict["PORT"]
         if is_psycopg3:
             conn_params["context"] = get_adapters_template(
-                settings.USE_TZ, self.timezone
+                get_use_tz(), self.timezone
             )
             # Disable prepared statements by default to keep connection poolers
             # working. Can be reenabled via OPTIONS in the settings dict.
@@ -444,7 +444,7 @@ class DatabaseWrapper(BaseDatabaseWrapper):
             if self.timezone != tzloader.timezone:
                 register_tzloader(self.timezone, cursor)
         else:
-            cursor.tzinfo_factory = self.tzinfo_factory if settings.USE_TZ else None
+            cursor.tzinfo_factory = self.tzinfo_factory if get_use_tz() else None
         return cursor
 
     def tzinfo_factory(self, offset):

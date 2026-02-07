@@ -1,6 +1,6 @@
 from asgiref.local import Local
 
-from sadmodels.extracted.django.conf import settings as django_settings
+from sadmodels.runtime import get_databases
 from sadmodels.extracted.django.utils.functional import cached_property
 
 
@@ -47,7 +47,12 @@ class BaseConnectionHandler:
 
     def configure_settings(self, settings):
         if settings is None:
-            settings = getattr(django_settings, self.settings_name)
+            if self.settings_name == "DATABASES":
+                settings = get_databases()
+            else:
+                raise RuntimeError(
+                    f"Unsupported runtime settings source: {self.settings_name}."
+                )
         return settings
 
     def create_connection(self, alias):

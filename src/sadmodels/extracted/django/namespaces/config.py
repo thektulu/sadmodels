@@ -2,6 +2,7 @@ import inspect
 import os
 from importlib import import_module
 
+from sadmodels.runtime import get_default_auto_field
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.utils.functional import cached_property
 from sadmodels.extracted.django.utils.module_loading import import_string, module_has_submodule
@@ -60,9 +61,7 @@ class NamespaceConfig:
 
     @cached_property
     def default_auto_field(self):
-        from sadmodels.extracted.django.conf import settings
-
-        return settings.DEFAULT_AUTO_FIELD
+        return get_default_auto_field()
 
     @property
     def _is_default_auto_field_overridden(self):

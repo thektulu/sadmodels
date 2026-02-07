@@ -4,10 +4,10 @@ from collections import defaultdict
 from contextlib import contextmanager
 from functools import partial
 
+from sadmodels.runtime import get_auth_user_model
 from sadmodels.extracted.django.namespaces import NamespaceConfig
 from sadmodels.extracted.django.namespaces.registry import Namespaces
 from sadmodels.extracted.django.namespaces.registry import namespaces as global_apps
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.exceptions import FieldDoesNotExist
 from sadmodels.extracted.django.db import models
 from sadmodels.extracted.django.db.migrations.utils import field_is_referenced, get_references
@@ -656,7 +656,7 @@ class StateApps(Namespaces):
         from sadmodels.extracted.django.core.checks.model_checks import _check_lazy_references
 
         ignore = (
-            {make_model_tuple(settings.AUTH_USER_MODEL)} if ignore_swappable else set()
+            {make_model_tuple(get_auth_user_model())} if ignore_swappable else set()
         )
         errors = _check_lazy_references(self, ignore=ignore)
         if errors:
