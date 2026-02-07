@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "asgiref>=3.11.1",
+    "sqlalchemy>=2.0.44",
     "sqlparse>=0.5.5",
 ]
 
