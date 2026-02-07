@@ -5,15 +5,18 @@ from typing import Any
 from sqlalchemy import (
     and_,
     case as sa_case,
+    cast as sa_cast,
     column,
     delete,
     func,
     insert,
     literal,
+    literal_column,
     not_,
     or_,
     select,
     table,
+    types as sa_types,
     update,
 )
 from sqlalchemy.dialects import postgresql as sa_postgresql
@@ -22,6 +25,16 @@ from sqlalchemy.sql import visitors
 
 from sadmodels.extracted.django.core.exceptions import FieldError, FullResultSet
 from sadmodels.extracted.django.db.models.constants import LOOKUP_SEP
+from sadmodels.extracted.django.db.models.aggregates import (
+    Aggregate,
+    Avg,
+    Count,
+    Max,
+    Min,
+    StdDev,
+    Sum,
+    Variance,
+)
 from sadmodels.extracted.django.db.models.expressions import (
     Case,
     Col,
@@ -29,13 +42,14 @@ from sadmodels.extracted.django.db.models.expressions import (
     CombinedExpression,
     ExpressionWrapper,
     F,
+    Func,
     RawSQL,
     Star,
     Value,
     When,
 )
-from sadmodels.extracted.django.db.models.aggregates import Count
 from sadmodels.extracted.django.db.models.lookups import Lookup
+from sadmodels.extracted.django.db.models.functions import Cast, Coalesce, Length, Lower, Upper
 from sadmodels.extracted.django.db.models.sql.compiler import (
     SQLAggregateCompiler,
     SQLCompiler as ExtractedSQLCompiler,
@@ -126,13 +140,81 @@ def _resolve_column_for_ref(model, field_name, sa_table):
 
 
 def _translate_count_expression(expr, sa_table, query, connection):
-    if expr.filter is not None or expr.default is not None or expr.order_by is not None:
-        raise _UnsupportedTranslation("Filtered/default/order_by Count() is not supported.")
-    source_expr = expr.get_source_expressions()[0]
+    if expr.default is not None or expr.order_by is not None:
+        raise _UnsupportedTranslation("Count() default/order_by is not supported.")
+    source_expr = expr.source_expressions[0]
     if isinstance(source_expr, Star):
+        if expr.distinct:
+            raise _UnsupportedTranslation("COUNT(DISTINCT *) is not supported.")
+        if expr.filter is not None:
+            raise _UnsupportedTranslation("COUNT(*) with filter is not supported.")
         return func.count()
     target_expr = _translate_expression(source_expr, sa_table, query, connection)
-    return func.count(target_expr.distinct()) if expr.distinct else func.count(target_expr)
+    if expr.filter is not None:
+        condition = _translate_when_condition(
+            expr.filter.condition, sa_table, query, connection
+        )
+        target_expr = sa_case((condition, target_expr), else_=None)
+    if expr.distinct:
+        target_expr = target_expr.distinct()
+    return func.count(target_expr)
+
+
+def _aggregate_function_call(name: str, arg):
+    return getattr(func, name)(arg)
+
+
+def _translate_aggregate_expression(expr, sa_table, query, connection):
+    if isinstance(expr, Count):
+        return _translate_count_expression(expr, sa_table, query, connection)
+    if expr.default is not None:
+        raise _UnsupportedTranslation(
+            f"{expr.__class__.__name__} default is not supported in SA compiler stage."
+        )
+    if expr.order_by is not None:
+        raise _UnsupportedTranslation(
+            f"{expr.__class__.__name__} order_by is not supported in SA compiler stage."
+        )
+    if len(expr.source_expressions) != 1:
+        raise _UnsupportedTranslation(
+            f"{expr.__class__.__name__} with multiple source expressions is unsupported."
+        )
+
+    source_expr = expr.source_expressions[0]
+    target_expr = _translate_expression(source_expr, sa_table, query, connection)
+
+    if expr.filter is not None:
+        condition = _translate_when_condition(
+            expr.filter.condition, sa_table, query, connection
+        )
+        target_expr = sa_case((condition, target_expr), else_=None)
+    if expr.distinct:
+        target_expr = target_expr.distinct()
+
+    if isinstance(expr, Sum):
+        return _aggregate_function_call("sum", target_expr)
+    if isinstance(expr, Avg):
+        return _aggregate_function_call("avg", target_expr)
+    if isinstance(expr, Min):
+        return _aggregate_function_call("min", target_expr)
+    if isinstance(expr, Max):
+        return _aggregate_function_call("max", target_expr)
+    if isinstance(expr, StdDev):
+        if connection.vendor == "sqlite":
+            raise _UnsupportedTranslation(
+                "StdDev aggregate is not supported on SQLite in SA compiler stage."
+            )
+        return _aggregate_function_call(expr.function.lower(), target_expr)
+    if isinstance(expr, Variance):
+        if connection.vendor == "sqlite":
+            raise _UnsupportedTranslation(
+                "Variance aggregate is not supported on SQLite in SA compiler stage."
+            )
+        return _aggregate_function_call(expr.function.lower(), target_expr)
+
+    raise _UnsupportedTranslation(
+        f"Aggregate {expr.__class__.__name__!r} is not supported in SA compiler stage."
+    )
 
 
 def _translate_combined_expression(expr, sa_table, query, connection):
@@ -197,6 +279,79 @@ def _translate_case_expression(expr, sa_table, query, connection):
     return sa_case(*when_pairs, else_=default_expr)
 
 
+def _sqlalchemy_type_for_cast(cast_expr):
+    output_field = cast_expr.output_field
+    internal_type = output_field.get_internal_type()
+
+    if internal_type in {
+        "CharField",
+        "TextField",
+        "SlugField",
+        "EmailField",
+        "URLField",
+        "FileField",
+        "FilePathField",
+    }:
+        max_length = getattr(output_field, "max_length", None)
+        return sa_types.String(length=max_length) if max_length else sa_types.String()
+    if internal_type in {"IntegerField", "AutoField"}:
+        return sa_types.Integer()
+    if internal_type == "BigIntegerField":
+        return sa_types.BigInteger()
+    if internal_type == "SmallIntegerField":
+        return sa_types.SmallInteger()
+    if internal_type in {"FloatField"}:
+        return sa_types.Float()
+    if internal_type in {"DecimalField"}:
+        precision = getattr(output_field, "max_digits", None)
+        scale = getattr(output_field, "decimal_places", None)
+        return sa_types.Numeric(precision=precision, scale=scale)
+    if internal_type in {"BooleanField"}:
+        return sa_types.Boolean()
+    if internal_type in {"DateField"}:
+        return sa_types.Date()
+    if internal_type in {"DateTimeField"}:
+        return sa_types.DateTime()
+    if internal_type in {"TimeField"}:
+        return sa_types.Time()
+    if internal_type in {"JSONField"}:
+        return sa_types.JSON()
+
+    raise _UnsupportedTranslation(
+        f"Cast() to output field {internal_type!r} is not supported."
+    )
+
+
+def _translate_allowed_func_expression(expr, sa_table, query, connection):
+    args = [
+        _translate_expression(arg, sa_table, query, connection)
+        for arg in expr.source_expressions
+    ]
+    if isinstance(expr, Lower):
+        if len(args) != 1:
+            raise _UnsupportedTranslation("Lower() expects one argument.")
+        return func.lower(args[0])
+    if isinstance(expr, Upper):
+        if len(args) != 1:
+            raise _UnsupportedTranslation("Upper() expects one argument.")
+        return func.upper(args[0])
+    if isinstance(expr, Length):
+        if len(args) != 1:
+            raise _UnsupportedTranslation("Length() expects one argument.")
+        return func.length(args[0])
+    if isinstance(expr, Coalesce):
+        if len(args) < 2:
+            raise _UnsupportedTranslation("Coalesce() expects at least two arguments.")
+        return func.coalesce(*args)
+    if isinstance(expr, Cast):
+        if len(args) != 1:
+            raise _UnsupportedTranslation("Cast() expects one source expression.")
+        return sa_cast(args[0], _sqlalchemy_type_for_cast(expr))
+    raise _UnsupportedTranslation(
+        f"Unsupported Func {expr.__class__.__name__!r}; allowed: Lower, Upper, Length, Coalesce, Cast."
+    )
+
+
 def _translate_expression(expr, sa_table, query, connection):
     if isinstance(expr, SAExpression):
         return _resolve_sa_expression(expr, query, sa_table)
@@ -214,12 +369,14 @@ def _translate_expression(expr, sa_table, query, connection):
         return _translate_expression(expr.expression, sa_table, query, connection)
     if isinstance(expr, CombinedExpression):
         return _translate_combined_expression(expr, sa_table, query, connection)
+    if isinstance(expr, Aggregate):
+        return _translate_aggregate_expression(expr, sa_table, query, connection)
     if isinstance(expr, Case):
         return _translate_case_expression(expr, sa_table, query, connection)
     if isinstance(expr, When):
         raise _UnsupportedTranslation("Standalone When() is not supported; use inside Case().")
-    if isinstance(expr, Count):
-        return _translate_count_expression(expr, sa_table, query, connection)
+    if isinstance(expr, Func):
+        return _translate_allowed_func_expression(expr, sa_table, query, connection)
     raise _UnsupportedTranslation(
         f"Unsupported expression type {expr.__class__.__name__!r}."
     )
@@ -365,6 +522,23 @@ def _translate_select_expression(expr, sa_table, query, connection):
     return _translate_expression(expr, sa_table, query, connection)
 
 
+def _translate_group_by_entry(entry, sa_table, query, connection):
+    if isinstance(entry, tuple):
+        sql, params = entry
+        if params:
+            raise _UnsupportedTranslation(
+                "GROUP BY entries with parameters are not supported."
+            )
+        return literal_column(sql)
+    if hasattr(entry, "resolve_expression"):
+        return _translate_expression(entry, sa_table, query, connection)
+    if isinstance(entry, str):
+        return literal_column(entry)
+    raise _UnsupportedTranslation(
+        f"Unsupported GROUP BY entry type {entry.__class__.__name__!r}."
+    )
+
+
 def _replace_sa_field_refs(sa_expr, query, sa_table):
     def replacer(element):
         annotations = getattr(element, "_annotations", None) or {}
@@ -433,9 +607,9 @@ class SQLCompiler(ExtractedSQLCompiler):
         extra_select, _order_by, group_by = self.pre_sql_setup(
             with_col_aliases=with_col_aliases
         )
-        if extra_select or group_by or self.having or self.qualify:
+        if extra_select or self.having or self.qualify:
             raise _UnsupportedTranslation(
-                "Select has grouping/extra/having/qualify not supported by SA compiler."
+                "Select has extra/having/qualify not supported by SA compiler."
             )
 
         sa_table = _model_table(self.query.model)
@@ -453,6 +627,15 @@ class SQLCompiler(ExtractedSQLCompiler):
         where_expr = _translate_where(self.where, sa_table, self.query, self.connection)
         if where_expr is not None:
             stmt = stmt.where(where_expr)
+
+        if group_by:
+            group_exprs = [
+                _translate_group_by_entry(
+                    group_item, sa_table, self.query, self.connection
+                )
+                for group_item in group_by
+            ]
+            stmt = stmt.group_by(*group_exprs)
 
         if self.query.distinct:
             stmt = stmt.distinct()

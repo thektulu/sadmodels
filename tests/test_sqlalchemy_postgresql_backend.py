@@ -223,3 +223,83 @@ def test_sqlalchemy_postgres_case_when_for_annotation_and_update():
     )
     quantities = list(pg_item.objects.order_by("id").values_list("quantity", flat=True))
     assert quantities == [102, 16, 10]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_func_allowlist_annotations():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="Alpha", quantity=12)
+    pg_item.objects.create(name="BETA", quantity=7)
+
+    rows = list(
+        pg_item.objects.order_by("id")
+        .annotate(
+            lower_name=models.functions.Lower("name"),
+            upper_name=models.functions.Upper("name"),
+            name_len=models.functions.Length("name"),
+            fallback=models.functions.Coalesce(models.Value(None), models.F("name")),
+            quantity_text=models.functions.Cast(
+                "quantity", output_field=models.CharField(max_length=16)
+            ),
+        )
+        .values_list(
+            "lower_name",
+            "upper_name",
+            "name_len",
+            "fallback",
+            "quantity_text",
+        )
+    )
+    assert rows == [
+        ("alpha", "ALPHA", 5, "Alpha", "12"),
+        ("beta", "BETA", 4, "BETA", "7"),
+    ]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_aggregate_family_including_stddev_variance():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="a", quantity=1)
+    pg_item.objects.create(name="a", quantity=1)
+    pg_item.objects.create(name="b", quantity=3)
+    pg_item.objects.create(name="b", quantity=5)
+
+    rows = list(
+        pg_item.objects.values("name")
+        .annotate(
+            total=models.Sum("quantity"),
+            avg=models.Avg("quantity"),
+            min=models.Min("quantity"),
+            max=models.Max("quantity"),
+            stddev=models.StdDev("quantity"),
+            variance=models.Variance("quantity"),
+            count_all=models.Count("quantity"),
+            count_distinct=models.Count("quantity", distinct=True),
+            count_filtered=models.Count(
+                "quantity", filter=models.Q(quantity__gte=3)
+            ),
+        )
+        .order_by("name")
+    )
+
+    assert rows[0]["name"] == "a"
+    assert rows[0]["total"] == 2
+    assert float(rows[0]["avg"]) == pytest.approx(1.0)
+    assert rows[0]["min"] == 1
+    assert rows[0]["max"] == 1
+    assert float(rows[0]["stddev"]) == pytest.approx(0.0)
+    assert float(rows[0]["variance"]) == pytest.approx(0.0)
+    assert rows[0]["count_all"] == 2
+    assert rows[0]["count_distinct"] == 1
+    assert rows[0]["count_filtered"] == 0
+
+    assert rows[1]["name"] == "b"
+    assert rows[1]["total"] == 8
+    assert float(rows[1]["avg"]) == pytest.approx(4.0)
+    assert rows[1]["min"] == 3
+    assert rows[1]["max"] == 5
+    assert float(rows[1]["stddev"]) == pytest.approx(1.0)
+    assert float(rows[1]["variance"]) == pytest.approx(1.0)
+    assert rows[1]["count_all"] == 2
+    assert rows[1]["count_distinct"] == 2
+    assert rows[1]["count_filtered"] == 2

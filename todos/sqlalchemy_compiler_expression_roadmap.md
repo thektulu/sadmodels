@@ -148,7 +148,7 @@ Expand the `sadmodels.db.backends.sqlalchemy.compiler` translation surface in co
 - [ ] Track E complete (Write Path Expression Expansion)
 - [ ] Track F complete (Policy and Cleanup)
 - [x] Stage 1 complete (A1, B1, E1)
-- [ ] Stage 2 complete (B2, C1)
+- [x] Stage 2 complete (B2, C1)
 - [ ] Stage 3 complete (C2, C3)
 - [ ] Stage 4 complete (D1)
 - [ ] Stage 5 complete (D2, D3)

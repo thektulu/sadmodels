@@ -223,6 +223,107 @@ def test_case_when_for_annotation_and_update():
     assert quantities == [102, 16, 10]
 
 
+def test_func_allowlist_annotations():
+    SAItem.objects.create(name="Alpha", quantity=12)
+    SAItem.objects.create(name="BETA", quantity=7)
+
+    rows = list(
+        SAItem.objects.order_by("id")
+        .annotate(
+            lower_name=models.functions.Lower("name"),
+            upper_name=models.functions.Upper("name"),
+            name_len=models.functions.Length("name"),
+            fallback=models.functions.Coalesce(models.Value(None), models.F("name")),
+            quantity_text=models.functions.Cast(
+                "quantity", output_field=models.CharField(max_length=16)
+            ),
+        )
+        .values_list(
+            "lower_name",
+            "upper_name",
+            "name_len",
+            "fallback",
+            "quantity_text",
+        )
+    )
+    assert rows == [
+        ("alpha", "ALPHA", 5, "Alpha", "12"),
+        ("beta", "BETA", 4, "BETA", "7"),
+    ]
+
+
+def test_unsupported_func_hard_fails():
+    SAItem.objects.create(name="Alpha", quantity=1)
+    with pytest.raises(NotImplementedError, match="Unsupported Func"):
+        list(
+            SAItem.objects.annotate(v=models.functions.Trim("name")).values_list(
+                "v", flat=True
+            )
+        )
+
+
+def test_aggregate_family_with_count_distinct_and_filter():
+    SAItem.objects.create(name="a", quantity=1)
+    SAItem.objects.create(name="a", quantity=1)
+    SAItem.objects.create(name="b", quantity=3)
+    SAItem.objects.create(name="b", quantity=5)
+
+    rows = list(
+        SAItem.objects.values("name")
+        .annotate(
+            total=models.Sum("quantity"),
+            avg=models.Avg("quantity"),
+            min=models.Min("quantity"),
+            max=models.Max("quantity"),
+            count_all=models.Count("quantity"),
+            count_distinct=models.Count("quantity", distinct=True),
+            count_filtered=models.Count(
+                "quantity", filter=models.Q(quantity__gte=3)
+            ),
+        )
+        .order_by("name")
+    )
+    assert rows == [
+        {
+            "name": "a",
+            "total": 2,
+            "avg": 1.0,
+            "min": 1,
+            "max": 1,
+            "count_all": 2,
+            "count_distinct": 1,
+            "count_filtered": 0,
+        },
+        {
+            "name": "b",
+            "total": 8,
+            "avg": 4.0,
+            "min": 3,
+            "max": 5,
+            "count_all": 2,
+            "count_distinct": 2,
+            "count_filtered": 2,
+        },
+    ]
+
+
+def test_stddev_variance_are_backend_capability_fail_on_sqlite():
+    SAItem.objects.create(name="a", quantity=1)
+    SAItem.objects.create(name="a", quantity=3)
+    with pytest.raises(NotImplementedError, match="StdDev aggregate is not supported"):
+        list(
+            SAItem.objects.values("name")
+            .annotate(std=models.StdDev("quantity"))
+            .values_list("std", flat=True)
+        )
+    with pytest.raises(NotImplementedError, match="Variance aggregate is not supported"):
+        list(
+            SAItem.objects.values("name")
+            .annotate(var=models.Variance("quantity"))
+            .values_list("var", flat=True)
+        )
+
+
 def test_rawsql_is_forbidden_in_sqlalchemy_compiler():
     SAItem.objects.create(name="alpha", quantity=1)
     with pytest.raises(NotImplementedError, match="RawSQL is forbidden"):
