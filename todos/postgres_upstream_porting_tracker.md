@@ -39,6 +39,15 @@ Porting rule:
 - [ ] `django-main/tests/postgres_tests/test_trigram.py`
 - [ ] `django-main/tests/postgres_tests/test_unaccent.py`
 
+## Cross-Backend Compiler Suite (Not PostgreSQL-only)
+
+- [ ] `django-main/tests/queries/test_sqlcompiler.py`
+- [ ] `django-main/tests/queries/test_query.py`
+- [ ] `django-main/tests/queries/tests.py`
+- [ ] `django-main/tests/expressions/tests.py`
+- [ ] `django-main/tests/aggregation_regress/tests.py`
+- [ ] `django-main/tests/custom_lookups/tests.py`
+
 ## Notes
 
 - `contrib.postgres` has been copied into the fork and forms/widgets/i18n/template assets were hard-pruned.
@@ -46,3 +55,4 @@ Porting rule:
   - upstream expects PostgreSQL `UNNEST` bulk insert optimization in some cases.
   - current sadmodels SQLAlchemy insert compiler uses `VALUES` batching and asserts no `UNNEST`.
   - upstream `RawSQL` case is adapted to assert the intentional hard-cut error (`RawSQL` forbidden in SQLAlchemy compiler path).
+- Cross-backend compiler tests are tracked here intentionally, because compiler completeness cannot be proven by PostgreSQL-only tests.
