@@ -17,7 +17,8 @@ Porting rule:
   local: `tests/postgres_ported/test_backends_postgresql_creation_ported.py`
 - [x] `django-main/tests/backends/postgresql/test_introspection.py`
   local: `tests/postgres_ported/test_backends_postgresql_introspection_ported.py`
-- [ ] `django-main/tests/backends/postgresql/test_server_side_cursors.py`
+- [x] `django-main/tests/backends/postgresql/test_server_side_cursors.py`
+  local: `tests/postgres_ported/test_backends_postgresql_server_side_cursors_ported.py`
 
 ## Upstream Suite: `tests/postgres_tests`
 
@@ -51,9 +52,10 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_sql_shape_ported.py` (`test_ticket7813`, `test_tickets_7204_7506`, `test_deferred_load_qs_pickling`, `test_order_by_resetting`, `test_nested_queries_sql` excerpts)
   - `tests/compiler_ported/test_queries_tests_queryset_exceptions_ported.py` (`QuerySetExceptionTests` excerpt)
   - `tests/compiler_ported/test_queries_tests_infinite_ordering_ported.py` (`test_infinite_loop` excerpt)
+  - `tests/compiler_ported/test_queries_tests_reverse_fk_ported.py` (`test_order_by_reverse_fk`, `test_filter_reverse_non_integer_pk` excerpts)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
-  - `tests/compiler_ported/test_expressions_value_ported.py` (`Value` expression excerpt)
+  - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
   - `tests/compiler_ported/test_expressions_repr_ported.py` (`ReprTests` excerpt)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
@@ -68,10 +70,16 @@ Porting rule:
   - upstream expects PostgreSQL `UNNEST` bulk insert optimization in some cases.
   - current sadmodels SQLAlchemy insert compiler uses `VALUES` batching and asserts no `UNNEST`.
   - upstream `RawSQL` case is adapted to assert the intentional hard-cut error (`RawSQL` forbidden in SQLAlchemy compiler path).
+- `test_server_side_cursors.py` delta:
+  - server-side cursor holdability differs (`WITH HOLD` true in current backend path); assertions keep cursor-use semantics but do not enforce upstream `is_holdable=False`.
 - Cross-backend compiler tests are tracked here intentionally, because compiler completeness cannot be proven by PostgreSQL-only tests.
 - `queries/test_query.py` delta:
   - `Query(None)` execution is hard-cut in current SQLAlchemy compiler (`Query has no active table aliases`), so upstream no-model execution tests are adapted to assert this explicit failure.
 - `queries/tests.py` delta:
   - deferred queryset unpickling currently raises `AppRegistryNotReady` (`Models aren't loaded yet`) in namespace registry flow; upstream equality assertions are adapted to assert this explicit failure.
+  - reverse relation token in `order_by("categoryitem")` is currently unsupported in SQLAlchemy compiler (`Unknown order_by column 'categoryitem'`).
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
+- `expressions/tests.py` delta:
+  - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
+  - SQLite SQLAlchemy write path currently doesn't adapt `Value(datetime.time(...))` / `Value(UUID(...))` bindings in `UPDATE`.
