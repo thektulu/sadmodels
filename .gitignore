@@ -1,0 +1,32 @@
+# Local unpacked Django source used as extraction input.
+django-main/
+
+# Python cache and build artifacts.
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments.
+.venv/
+venv/
+env/
+
+# Tool caches.
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Editor and OS noise.
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
