@@ -514,6 +514,12 @@ class ModelBase(type):
     def _default_manager(cls):
         return cls._meta.default_manager
 
+    @property
+    def sa(cls):
+        from sadmodels.sa import ModelSAAccessor
+
+        return ModelSAAccessor(cls)
+
 
 class ModelStateFieldsCacheDescriptor:
     def __get__(self, instance, cls=None):

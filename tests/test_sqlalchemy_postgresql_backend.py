@@ -5,8 +5,9 @@ import os
 from urllib.parse import urlparse
 
 import pytest
+from sqlalchemy import func
 
-from sadmodels import NamespaceConfig, configure
+from sadmodels import NamespaceConfig, SA, configure
 from sadmodels.extracted.django.db import connection, models
 
 pytestmark = pytest.mark.postgres
@@ -98,6 +99,26 @@ def test_sqlalchemy_postgres_backend_crud_roundtrip():
     pg_item.objects.filter(pk=beta.pk).update(quantity=9)
     values = list(pg_item.objects.order_by("-quantity").values_list("name", flat=True))
     assert values == ["beta", "alpha"]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_sa_annotate_and_update():
+    pg_item = _get_pg_model()
+    alpha = pg_item.objects.create(name="Alpha", quantity=1)
+
+    lowered = list(
+        pg_item.objects.annotate(
+            lower_name=SA(
+                func.lower(pg_item.sa.name), output_field=models.CharField(max_length=120)
+            )
+        )
+        .order_by("id")
+        .values_list("lower_name", flat=True)
+    )
+    assert lowered == ["alpha"]
+
+    pg_item.objects.filter(pk=alpha.pk).update(name=SA(func.upper(pg_item.sa.name)))
+    assert pg_item.objects.get(pk=alpha.pk).name == "ALPHA"
 
 
 @pytest.mark.postgres
