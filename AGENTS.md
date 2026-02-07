@@ -8,12 +8,13 @@ Fork Django ORM code as fast as possible into this repository and evolve it inde
 - Do not design compatibility layers or adapter layers.
 - Do not preserve Django integration boundaries unless strictly required to run.
 - Make direct edits in forked code and cut unwanted features aggressively.
+- This is a one-way fork: no upstream sync strategy, no backports, no parity goals.
 
 ## Project Layout
-- `django-main/`: local upstream source used only as copy input.
+- `django-main/`: bootstrap source used only for initial copy/cut work.
 - `src/sadmodels/extracted/django/`: hard-forked Django code, primary implementation tree.
 - `src/sadmodels/core/`: optional project-owned modules (only if needed later).
-- `tools/`: scripts for bulk copy and bulk import rewriting.
+- `tools/`: optional local helpers, not for maintaining sync with upstream Django.
 
 ## Execution Rules
 - Do not import from `django-main/` at runtime.
@@ -23,6 +24,10 @@ Fork Django ORM code as fast as possible into this repository and evolve it inde
 - Resolve breakages by pulling more code, not by adding abstraction layers.
 - Use hard removals or `NotImplementedError` for intentionally dropped features.
 - Optimize for speed of fork completion over cleanliness of architecture.
+- Do not build or maintain extraction/sync automation for upstream updates.
+- After fork bootstrap, treat `src/sadmodels/extracted/django` as the only source of truth.
+- Never pause work to keep compatibility with upstream Django changes.
+- Form and widget integration is intentionally out of scope; model field `formfield()` support is disabled.
 
 ## Iteration Loop
 - Copy a large chunk.

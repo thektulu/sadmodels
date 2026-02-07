@@ -1,7 +1,6 @@
 import json
 import warnings
 
-from sadmodels.extracted.django import forms
 from sadmodels.extracted.django.core import checks, exceptions
 from sadmodels.extracted.django.db import NotSupportedError, connections, router
 from sadmodels.extracted.django.db.models import expressions, lookups
@@ -143,7 +142,7 @@ class JSONField(CheckFieldDefaultMixin, Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.JSONField,
+                "form_class": None,
                 "encoder": self.encoder,
                 "decoder": self.decoder,
                 **kwargs,
@@ -504,7 +503,7 @@ class KeyTransform(ProcessJSONLHSMixin, Transform):
         key_transforms = [self.key_name]
         previous = self.lhs
         while isinstance(previous, KeyTransform):
-            key_transforms.insert(0, previous.key_name)
+            key_transNone(0, previous.key_name)
             previous = previous.lhs
         lhs, params = compiler.compile(previous)
         if connection.vendor == "oracle":

@@ -8,7 +8,6 @@ from base64 import b64decode, b64encode
 from collections.abc import Iterable
 from functools import partialmethod, total_ordering
 
-from sadmodels.extracted.django import forms
 from sadmodels.extracted.django.apps import apps
 from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core import checks, exceptions, validators
@@ -1098,53 +1097,9 @@ class Field(RegisterLookupMixin):
         setattr(instance, self.name, data)
 
     def formfield(self, form_class=None, choices_form_class=None, **kwargs):
-        """Return a django.forms.Field instance for this field."""
-        defaults = {
-            "required": not self.blank,
-            "label": capfirst(self.verbose_name),
-            "help_text": self.help_text,
-        }
-        if self.has_default():
-            if callable(self.default):
-                defaults["initial"] = self.default
-                defaults["show_hidden_initial"] = True
-            else:
-                defaults["initial"] = self.get_default()
-        if self.choices is not None:
-            # Fields with choices get special treatment.
-            include_blank = self.blank or not (
-                self.has_default() or "initial" in kwargs
-            )
-            defaults["choices"] = self.get_choices(include_blank=include_blank)
-            defaults["coerce"] = self.to_python
-            if self.null:
-                defaults["empty_value"] = None
-            if choices_form_class is not None:
-                form_class = choices_form_class
-            else:
-                form_class = forms.TypedChoiceField
-            # Many of the subclass-specific formfield arguments (min_value,
-            # max_value) don't apply for choice fields, so be sure to only pass
-            # the values that TypedChoiceField will understand.
-            for k in list(kwargs):
-                if k not in (
-                    "coerce",
-                    "empty_value",
-                    "choices",
-                    "required",
-                    "widget",
-                    "label",
-                    "initial",
-                    "help_text",
-                    "error_messages",
-                    "show_hidden_initial",
-                    "disabled",
-                ):
-                    del kwargs[k]
-        defaults.update(kwargs)
-        if form_class is None:
-            form_class = forms.CharField
-        return form_class(**defaults)
+        raise NotImplementedError(
+            "Form/widget integration is intentionally disabled in sadmodels fork."
+        )
 
     def value_from_object(self, obj):
         """Return the value of this field in the given model instance."""
@@ -1193,7 +1148,7 @@ class BooleanField(Field):
             include_blank = not (self.has_default() or "initial" in kwargs)
             defaults = {"choices": self.get_choices(include_blank=include_blank)}
         else:
-            form_class = forms.NullBooleanField if self.null else forms.BooleanField
+            form_class = None if self.null else None
             # In HTML checkboxes, 'required' means "must be checked" which is
             # different from the choices case ("must select some value").
             # required=False allows unchecked checkboxes.
@@ -1298,7 +1253,7 @@ class CharField(Field):
         return self.to_python(value)
 
     def formfield(self, **kwargs):
-        # Passing max_length to forms.CharField means that the value's length
+        # Passing max_length to None means that the value's length
         # will be validated twice. This is considered acceptable since we want
         # the value in the form field (to pass into widget for example).
         defaults = {"max_length": self.max_length}
@@ -1548,7 +1503,7 @@ class DateField(DateTimeCheckMixin, Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.DateField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -1689,7 +1644,7 @@ class DateTimeField(DateField):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.DateTimeField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -1885,7 +1840,7 @@ class DecimalField(Field):
             **{
                 "max_digits": self.max_digits,
                 "decimal_places": self.decimal_places,
-                "form_class": forms.DecimalField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -1946,7 +1901,7 @@ class DurationField(Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.DurationField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -1972,7 +1927,7 @@ class EmailField(CharField):
         # twice.
         return super().formfield(
             **{
-                "form_class": forms.EmailField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2043,7 +1998,7 @@ class FilePathField(Field):
                 "path": self.path() if callable(self.path) else self.path,
                 "match": self.match,
                 "recursive": self.recursive,
-                "form_class": forms.FilePathField,
+                "form_class": None,
                 "allow_files": self.allow_files,
                 "allow_folders": self.allow_folders,
                 **kwargs,
@@ -2090,7 +2045,7 @@ class FloatField(Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.FloatField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2190,7 +2145,7 @@ class IntegerField(Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.IntegerField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2336,7 +2291,7 @@ class GenericIPAddressField(Field):
         return super().formfield(
             **{
                 "protocol": self.protocol,
-                "form_class": forms.GenericIPAddressField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2472,7 +2427,7 @@ class SlugField(CharField):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.SlugField,
+                "form_class": None,
                 "allow_unicode": self.allow_unicode,
                 **kwargs,
             }
@@ -2533,13 +2488,13 @@ class TextField(Field):
         return self.to_python(value)
 
     def formfield(self, **kwargs):
-        # Passing max_length to forms.CharField means that the value's length
+        # Passing max_length to None means that the value's length
         # will be validated twice. This is considered acceptable since we want
         # the value in the form field (to pass into widget for example).
         return super().formfield(
             **{
                 "max_length": self.max_length,
-                **({} if self.choices is not None else {"widget": forms.Textarea}),
+                **({} if self.choices is not None else {"widget": None}),
                 **kwargs,
             }
         )
@@ -2668,7 +2623,7 @@ class TimeField(DateTimeCheckMixin, Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.TimeField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2693,7 +2648,7 @@ class URLField(CharField):
         # twice.
         return super().formfield(
             **{
-                "form_class": forms.URLField,
+                "form_class": None,
                 **kwargs,
             }
         )
@@ -2812,7 +2767,7 @@ class UUIDField(Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.UUIDField,
+                "form_class": None,
                 **kwargs,
             }
         )

@@ -28,9 +28,14 @@ import mimetypes
 from io import StringIO
 from urllib.parse import urlparse
 
-from sadmodels.extracted.django.forms.utils import flatatt
 from sadmodels.extracted.django.utils.encoding import iri_to_uri
 from sadmodels.extracted.django.utils.xmlutils import SimplerXMLGenerator
+
+
+def flatatt(attrs):
+    if not attrs:
+        return ""
+    return "".join(f' {key}="{value}"' for key, value in sorted(attrs.items()))
 
 
 def rfc2822_date(date):

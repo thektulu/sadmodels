@@ -1,7 +1,6 @@
 import datetime
 import posixpath
 
-from sadmodels.extracted.django import forms
 from sadmodels.extracted.django.core import checks
 from sadmodels.extracted.django.core.exceptions import FieldError
 from sadmodels.extracted.django.core.files.base import ContentFile, File
@@ -370,7 +369,7 @@ class FileField(Field):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.FileField,
+                "form_class": None,
                 "max_length": self.max_length,
                 **kwargs,
             }
@@ -532,7 +531,7 @@ class ImageField(FileField):
     def formfield(self, **kwargs):
         return super().formfield(
             **{
-                "form_class": forms.ImageField,
+                "form_class": None,
                 **kwargs,
             }
         )
