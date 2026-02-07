@@ -11,9 +11,12 @@ Porting rule:
 
 - [x] `django-main/tests/backends/postgresql/test_operations.py` + `test_features.py`
   local: `tests/postgres_ported/test_backends_postgresql_ops_ported.py`
-- [ ] `django-main/tests/backends/postgresql/test_compilation.py`
-- [ ] `django-main/tests/backends/postgresql/test_creation.py`
-- [ ] `django-main/tests/backends/postgresql/test_introspection.py`
+- [x] `django-main/tests/backends/postgresql/test_compilation.py`
+  local: `tests/postgres_ported/test_backends_postgresql_compilation_ported.py`
+- [x] `django-main/tests/backends/postgresql/test_creation.py`
+  local: `tests/postgres_ported/test_backends_postgresql_creation_ported.py`
+- [x] `django-main/tests/backends/postgresql/test_introspection.py`
+  local: `tests/postgres_ported/test_backends_postgresql_introspection_ported.py`
 - [ ] `django-main/tests/backends/postgresql/test_server_side_cursors.py`
 
 ## Upstream Suite: `tests/postgres_tests`
@@ -38,5 +41,8 @@ Porting rule:
 
 ## Notes
 
-- Most `tests/postgres_tests/*` rely on `contrib.postgres`, which is currently not present in `sadmodels`.
-- We can still continue immediately with backend/compiler-level PostgreSQL tests and then decide whether to fork `contrib.postgres` as a hard copy.
+- `contrib.postgres` has been copied into the fork and forms/widgets/i18n/template assets were hard-pruned.
+- `test_compilation.py` delta:
+  - upstream expects PostgreSQL `UNNEST` bulk insert optimization in some cases.
+  - current sadmodels SQLAlchemy insert compiler uses `VALUES` batching and asserts no `UNNEST`.
+  - upstream `RawSQL` case is adapted to assert the intentional hard-cut error (`RawSQL` forbidden in SQLAlchemy compiler path).
