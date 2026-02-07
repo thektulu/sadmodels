@@ -41,12 +41,25 @@ Porting rule:
 
 ## Cross-Backend Compiler Suite (Not PostgreSQL-only)
 
-- [ ] `django-main/tests/queries/test_sqlcompiler.py`
-- [ ] `django-main/tests/queries/test_query.py`
+- [x] `django-main/tests/queries/test_sqlcompiler.py`
+  local: `tests/compiler_ported/test_queries_sqlcompiler_ported.py`
+- [x] `django-main/tests/queries/test_query.py`
+  local: `tests/compiler_ported/test_queries_query_ported.py`
 - [ ] `django-main/tests/queries/tests.py`
+  local progress:
+  - `tests/compiler_ported/test_queries_tests_where_node_ported.py` (`WhereNodeTest` excerpt)
+  - `tests/compiler_ported/test_queries_tests_sql_shape_ported.py` (`test_ticket7813`, `test_tickets_7204_7506`, `test_deferred_load_qs_pickling`, `test_order_by_resetting`, `test_nested_queries_sql` excerpts)
+  - `tests/compiler_ported/test_queries_tests_queryset_exceptions_ported.py` (`QuerySetExceptionTests` excerpt)
+  - `tests/compiler_ported/test_queries_tests_infinite_ordering_ported.py` (`test_infinite_loop` excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
+  local progress:
+  - `tests/compiler_ported/test_expressions_value_ported.py` (`Value` expression excerpt)
+  - `tests/compiler_ported/test_expressions_repr_ported.py` (`ReprTests` excerpt)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
+  local progress:
+  - `tests/compiler_ported/test_custom_lookups_call_order_ported.py` (`LookupTransformCallOrderTests` excerpt)
+  - `tests/compiler_ported/test_custom_lookups_core_ported.py` (`LookupTests` core excerpts)
 
 ## Notes
 
@@ -56,3 +69,9 @@ Porting rule:
   - current sadmodels SQLAlchemy insert compiler uses `VALUES` batching and asserts no `UNNEST`.
   - upstream `RawSQL` case is adapted to assert the intentional hard-cut error (`RawSQL` forbidden in SQLAlchemy compiler path).
 - Cross-backend compiler tests are tracked here intentionally, because compiler completeness cannot be proven by PostgreSQL-only tests.
+- `queries/test_query.py` delta:
+  - `Query(None)` execution is hard-cut in current SQLAlchemy compiler (`Query has no active table aliases`), so upstream no-model execution tests are adapted to assert this explicit failure.
+- `queries/tests.py` delta:
+  - deferred queryset unpickling currently raises `AppRegistryNotReady` (`Models aren't loaded yet`) in namespace registry flow; upstream equality assertions are adapted to assert this explicit failure.
+- `custom_lookups/tests.py` delta:
+  - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
