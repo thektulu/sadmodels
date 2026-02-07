@@ -307,6 +307,52 @@ def test_aggregate_family_with_count_distinct_and_filter():
     ]
 
 
+def test_group_by_planner_values_annotate_and_annotation_only_aggregate_ordering():
+    SAItem.objects.create(name="a", quantity=1)
+    SAItem.objects.create(name="a", quantity=2)
+    SAItem.objects.create(name="b", quantity=3)
+    SAItem.objects.create(name="b", quantity=5)
+
+    grouped = list(
+        SAItem.objects.values("name")
+        .annotate(total=models.Sum("quantity"))
+        .order_by("name")
+    )
+    assert grouped == [{"name": "a", "total": 3}, {"name": "b", "total": 8}]
+
+    annotation_only = list(
+        SAItem.objects.annotate(total=models.Sum("quantity"))
+        .values_list("total", flat=True)
+        .order_by("total")
+    )
+    assert annotation_only == [1, 2, 3, 5]
+
+
+def test_having_filters_and_mixed_where_having():
+    SAItem.objects.create(name="a", quantity=1)
+    SAItem.objects.create(name="a", quantity=2)
+    SAItem.objects.create(name="b", quantity=3)
+    SAItem.objects.create(name="b", quantity=5)
+    SAItem.objects.create(name="c", quantity=4)
+
+    having_only = list(
+        SAItem.objects.values("name")
+        .annotate(total=models.Sum("quantity"))
+        .filter(total__gt=4)
+        .order_by("name")
+    )
+    assert having_only == [{"name": "b", "total": 8}]
+
+    mixed = list(
+        SAItem.objects.filter(name__startswith="a")
+        .values("name")
+        .annotate(total=models.Sum("quantity"))
+        .filter(total__gt=2)
+        .order_by("name")
+    )
+    assert mixed == [{"name": "a", "total": 3}]
+
+
 def test_stddev_variance_are_backend_capability_fail_on_sqlite():
     SAItem.objects.create(name="a", quantity=1)
     SAItem.objects.create(name="a", quantity=3)

@@ -108,6 +108,16 @@ def _column_for_lookup(lhs, sa_table):
     return sa_table.c[column_name]
 
 
+def _lookup_lhs_expression(lhs, sa_table, query, connection):
+    if isinstance(lhs, Col):
+        return _column_for_lookup(lhs, sa_table)
+    if hasattr(lhs, "resolve_expression"):
+        return _translate_expression(lhs, sa_table, query, connection)
+    raise _UnsupportedTranslation(
+        f"Lookup lhs type {lhs.__class__.__name__!r} is not supported."
+    )
+
+
 def _is_sa_clause_element(value) -> bool:
     return hasattr(value, "_compiler_dispatch")
 
@@ -411,66 +421,66 @@ def _literal_text_rhs(rhs, lookup_name):
 def _translate_lookup(lookup, sa_table, query, connection):
     if not isinstance(lookup, Lookup):
         raise _UnsupportedTranslation("Where child is not a lookup.")
-    column = _column_for_lookup(lookup.lhs, sa_table)
+    lhs_expr = _lookup_lhs_expression(lookup.lhs, sa_table, query, connection)
     name = lookup.lookup_name
     rhs = _translate_lookup_rhs(lookup.rhs, sa_table, query, connection)
 
     if name == "exact":
-        return column.is_(None) if rhs is None else column == rhs
+        return lhs_expr.is_(None) if rhs is None else lhs_expr == rhs
     if name == "in":
         if not isinstance(rhs, (list, tuple, set)):
             raise _UnsupportedTranslation("IN lookup rhs must be a sequence.")
         values = [_translate_bound_value(value, sa_table, query, connection) for value in rhs]
-        return column.in_(list(values))
+        return lhs_expr.in_(list(values))
     if name == "gt":
-        return column > rhs
+        return lhs_expr > rhs
     if name == "gte":
-        return column >= rhs
+        return lhs_expr >= rhs
     if name == "lt":
-        return column < rhs
+        return lhs_expr < rhs
     if name == "lte":
-        return column <= rhs
+        return lhs_expr <= rhs
     if name == "isnull":
-        return column.is_(None) if rhs else column.is_not(None)
+        return lhs_expr.is_(None) if rhs else lhs_expr.is_not(None)
     if name == "contains":
         rhs = _literal_text_rhs(rhs, name)
-        return column.like(f"%{rhs}%")
+        return lhs_expr.like(f"%{rhs}%")
     if name == "icontains":
         rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(column).like(f"%{rhs}%")
+        return func.lower(lhs_expr).like(f"%{rhs}%")
     if name == "startswith":
         rhs = _literal_text_rhs(rhs, name)
-        return column.like(f"{rhs}%")
+        return lhs_expr.like(f"{rhs}%")
     if name == "istartswith":
         rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(column).like(f"{rhs}%")
+        return func.lower(lhs_expr).like(f"{rhs}%")
     if name == "endswith":
         rhs = _literal_text_rhs(rhs, name)
-        return column.like(f"%{rhs}")
+        return lhs_expr.like(f"%{rhs}")
     if name == "iendswith":
         rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(column).like(f"%{rhs}")
+        return func.lower(lhs_expr).like(f"%{rhs}")
     if name == "iexact":
         rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(column) == rhs
+        return func.lower(lhs_expr) == rhs
     if name == "range":
         if not isinstance(rhs, (list, tuple)) or len(rhs) != 2:
             raise _UnsupportedTranslation("Range lookup rhs must be a 2-item sequence.")
         start = _translate_bound_value(rhs[0], sa_table, query, connection)
         end = _translate_bound_value(rhs[1], sa_table, query, connection)
-        return column.between(start, end)
+        return lhs_expr.between(start, end)
     if name == "regex":
         if connection.vendor == "postgresql":
-            return column.op("~")(rhs)
+            return lhs_expr.op("~")(rhs)
         if connection.vendor == "sqlite":
-            return column.op("REGEXP")(rhs)
+            return lhs_expr.op("REGEXP")(rhs)
         raise _UnsupportedTranslation("Regex lookup is unsupported for this backend.")
     if name == "iregex":
         if connection.vendor == "postgresql":
-            return column.op("~*")(rhs)
+            return lhs_expr.op("~*")(rhs)
         if connection.vendor == "sqlite":
             rhs = _literal_text_rhs(rhs, name)
-            return column.op("REGEXP")(f"(?i){rhs}")
+            return lhs_expr.op("REGEXP")(f"(?i){rhs}")
         raise _UnsupportedTranslation("IRegex lookup is unsupported for this backend.")
     raise _UnsupportedTranslation(f"Lookup {name!r} is not supported.")
 
@@ -494,7 +504,7 @@ def _translate_where(node, sa_table, query, connection):
     return _translate_lookup(node, sa_table, query, connection)
 
 
-def _translate_order_by(query, sa_table):
+def _translate_order_by(query, sa_table, select_aliases):
     order_by = []
     if not query.order_by:
         return order_by
@@ -511,9 +521,13 @@ def _translate_order_by(query, sa_table):
             field_name = query.model._meta.pk.column
         if LOOKUP_SEP in field_name:
             raise _UnsupportedTranslation("Joined/transformed order_by is not supported.")
-        if field_name not in sa_table.c:
+        if field_name in sa_table.c:
+            base_expr = sa_table.c[field_name]
+        elif field_name in select_aliases:
+            base_expr = select_aliases[field_name]
+        else:
             raise _UnsupportedTranslation(f"Unknown order_by column {field_name!r}.")
-        expr = sa_table.c[field_name].desc() if descending else sa_table.c[field_name].asc()
+        expr = base_expr.desc() if descending else base_expr.asc()
         order_by.append(expr)
     return order_by
 
@@ -607,19 +621,21 @@ class SQLCompiler(ExtractedSQLCompiler):
         extra_select, _order_by, group_by = self.pre_sql_setup(
             with_col_aliases=with_col_aliases
         )
-        if extra_select or self.having or self.qualify:
+        if extra_select or self.qualify:
             raise _UnsupportedTranslation(
-                "Select has extra/having/qualify not supported by SA compiler."
+                "Select has extra/qualify not supported by SA compiler."
             )
 
         sa_table = _model_table(self.query.model)
         select_cols = []
+        select_aliases = {}
         for expr, _, alias in self.select:
             col_expr = _translate_select_expression(
                 expr, sa_table, self.query, self.connection
             )
             if alias:
                 col_expr = col_expr.label(alias)
+                select_aliases[alias] = col_expr
             select_cols.append(col_expr)
 
         stmt = select(*select_cols).select_from(sa_table)
@@ -627,6 +643,11 @@ class SQLCompiler(ExtractedSQLCompiler):
         where_expr = _translate_where(self.where, sa_table, self.query, self.connection)
         if where_expr is not None:
             stmt = stmt.where(where_expr)
+        having_expr = _translate_where(
+            self.having, sa_table, self.query, self.connection
+        )
+        if having_expr is not None:
+            stmt = stmt.having(having_expr)
 
         if group_by:
             group_exprs = [
@@ -640,7 +661,7 @@ class SQLCompiler(ExtractedSQLCompiler):
         if self.query.distinct:
             stmt = stmt.distinct()
 
-        for order_expr in _translate_order_by(self.query, sa_table):
+        for order_expr in _translate_order_by(self.query, sa_table, select_aliases):
             stmt = stmt.order_by(order_expr)
 
         if with_limits and self.query.is_sliced:

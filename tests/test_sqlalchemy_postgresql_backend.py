@@ -303,3 +303,53 @@ def test_sqlalchemy_postgres_aggregate_family_including_stddev_variance():
     assert rows[1]["count_all"] == 2
     assert rows[1]["count_distinct"] == 2
     assert rows[1]["count_filtered"] == 2
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_group_by_planner_and_annotation_only_ordering():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="a", quantity=1)
+    pg_item.objects.create(name="a", quantity=2)
+    pg_item.objects.create(name="b", quantity=3)
+    pg_item.objects.create(name="b", quantity=5)
+
+    grouped = list(
+        pg_item.objects.values("name")
+        .annotate(total=models.Sum("quantity"))
+        .order_by("name")
+    )
+    assert grouped == [{"name": "a", "total": 3}, {"name": "b", "total": 8}]
+
+    annotation_only = list(
+        pg_item.objects.annotate(total=models.Sum("quantity"))
+        .values_list("total", flat=True)
+        .order_by("total")
+    )
+    assert annotation_only == [1, 2, 3, 5]
+
+
+@pytest.mark.postgres
+def test_sqlalchemy_postgres_having_filters_and_mixed_where_having():
+    pg_item = _get_pg_model()
+    pg_item.objects.create(name="a", quantity=1)
+    pg_item.objects.create(name="a", quantity=2)
+    pg_item.objects.create(name="b", quantity=3)
+    pg_item.objects.create(name="b", quantity=5)
+    pg_item.objects.create(name="c", quantity=4)
+
+    having_only = list(
+        pg_item.objects.values("name")
+        .annotate(total=models.Sum("quantity"))
+        .filter(total__gt=4)
+        .order_by("name")
+    )
+    assert having_only == [{"name": "b", "total": 8}]
+
+    mixed = list(
+        pg_item.objects.filter(name__startswith="a")
+        .values("name")
+        .annotate(total=models.Sum("quantity"))
+        .filter(total__gt=2)
+        .order_by("name")
+    )
+    assert mixed == [{"name": "a", "total": 3}]
