@@ -61,6 +61,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_exists_subquery_ported.py` (`ExistsSql` excerpt, `SubqueryTests` excerpt, `ValuesSubqueryTests.test_values_in_subquery`, `DoubleInSubqueryTests.test_double_subquery_in`)
   - `tests/compiler_ported/test_queries_tests_bitwise_ops_ported.py` (`QuerySetBitwiseOperationTests` full excerpt)
   - `tests/compiler_ported/test_queries_tests_clone_empty_values_ported.py` (`CloneTests` full excerpt, `EmptyQuerySetTests` full excerpt, `ValuesQuerysetTests` excerpt)
+  - `tests/compiler_ported/test_queries_tests_comparison_ordered_ported.py` (`GeneratorExpressionTests.test_ticket10432`, `ComparisonTests.test_ticket8597`, `QuerysetOrderedTests` full excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
