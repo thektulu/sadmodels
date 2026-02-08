@@ -62,6 +62,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_bitwise_ops_ported.py` (`QuerySetBitwiseOperationTests` full excerpt)
   - `tests/compiler_ported/test_queries_tests_clone_empty_values_ported.py` (`CloneTests` full excerpt, `EmptyQuerySetTests` full excerpt, `ValuesQuerysetTests` excerpt)
   - `tests/compiler_ported/test_queries_tests_comparison_ordered_ported.py` (`GeneratorExpressionTests.test_ticket10432`, `ComparisonTests.test_ticket8597`, `QuerysetOrderedTests` full excerpt)
+  - `tests/compiler_ported/test_queries_tests_isnull_conditional_union_ported.py` (`IsNullTests` full excerpt, `ConditionalTests` excerpt, `UnionTests` full excerpt, `DefaultValuesInsertTest.test_no_extra_params`)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -104,6 +105,7 @@ Porting rule:
   - deferred queryset unpickling currently raises `AppRegistryNotReady` (`Models aren't loaded yet`) in namespace registry flow; upstream equality assertions are adapted to assert this explicit failure.
   - reverse relation token in `order_by("categoryitem")` is currently unsupported in SQLAlchemy compiler (`Unknown order_by column 'categoryitem'`).
   - joined relation ordering remains hard-cut in several paths (`order_by("note__note", ...)` -> `Joined/transformed order_by is not supported`; relation tokens like `"extra"` / `"creator"` are currently `Unknown order_by column ...`).
+  - additional ordering deltas from conditional paths: direct relation token `order_by("parent")` is currently `Unknown order_by column 'parent'`, and deep joined ordering (`"y__x__y__x__id"`) is hard-cut as joined/transformed ordering.
   - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
   - empty-slice query compilation currently hard-cuts in SQLAlchemy WHERE translation (`Where child is not a lookup.` from `NothingNode`), affecting zero-length slices and empty sliced subquery paths.
   - `exists()` on empty sliced/distinct querysets inherits the same empty-slice `NothingNode` hard-cut (`Where child is not a lookup.`), so false-result upstream assertions are adapted to explicit hard-cut assertions.
