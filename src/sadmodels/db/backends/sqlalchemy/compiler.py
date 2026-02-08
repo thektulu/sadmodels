@@ -54,6 +54,7 @@ from sadmodels.extracted.django.db.models.expressions import (
     ExpressionWrapper,
     F,
     Func,
+    NegatedExpression,
     OuterRef,
     RawSQL,
     ResolvedOuterRef,
@@ -66,11 +67,14 @@ from sadmodels.extracted.django.db.models.lookups import Lookup
 from sadmodels.extracted.django.db.models.sql.constants import INNER, LOUTER
 from sadmodels.extracted.django.db.models.functions import (
     Cast,
+    Concat,
+    ConcatPair,
     Coalesce,
     Extract,
     Length,
     Lower,
     Now,
+    Substr,
     Trunc,
     TruncDate,
     TruncTime,
@@ -536,6 +540,8 @@ def _translate_combined_expression(
         return lhs / rhs
     if connector == Combinable.MOD:
         return lhs % rhs
+    if connector == Combinable.POW:
+        return func.power(lhs, rhs)
     if connector == Combinable.BITAND:
         return lhs.op("&")(rhs)
     if connector == Combinable.BITOR:
@@ -845,10 +851,24 @@ def _translate_allowed_func_expression(
         if len(args) != 1:
             raise _UnsupportedTranslation("Cast() expects one source expression.")
         return sa_cast(args[0], _sqlalchemy_type_for_cast(expr))
+    if isinstance(expr, ConcatPair):
+        if len(args) != 2:
+            raise _UnsupportedTranslation("ConcatPair() expects two arguments.")
+        lhs = sa_cast(func.coalesce(args[0], literal("")), sa_types.Text())
+        rhs = sa_cast(func.coalesce(args[1], literal("")), sa_types.Text())
+        return lhs.op("||")(rhs)
+    if isinstance(expr, Concat):
+        if len(args) != 1:
+            raise _UnsupportedTranslation("Concat() expects one paired expression.")
+        return args[0]
+    if isinstance(expr, Substr):
+        if len(args) not in {2, 3}:
+            raise _UnsupportedTranslation("Substr() expects two or three arguments.")
+        return func.substr(*args)
     raise _UnsupportedTranslation(
         "Unsupported Func "
         f"{expr.__class__.__name__!r}; allowed: Lower, Upper, Length, Coalesce, Cast, "
-        "Extract*, Trunc*, Now."
+        "Concat, ConcatPair, Substr, Extract*, Trunc*, Now."
     )
 
 
@@ -954,6 +974,16 @@ def _translate_expression(
         return _resolve_column_for_ref(query.model, expr.name, alias_tables, base_alias)
     if isinstance(expr, Value):
         return literal(expr.value)
+    if isinstance(expr, NegatedExpression):
+        inner_expr = _translate_expression(
+            expr.expression,
+            alias_tables,
+            base_alias,
+            query,
+            connection,
+            outer_alias_tables=outer_alias_tables,
+        )
+        return not_(inner_expr)
     if isinstance(expr, ExpressionWrapper):
         return _translate_expression(
             expr.expression,
@@ -1811,7 +1841,7 @@ class SQLUpdateCompiler(ExtractedSQLUpdateCompiler):
         alias_tables = {base_alias: sa_table}
         assignments = {}
         for field, model, val in self.query.values:
-            if model is not self.query.model._meta.concrete_model:
+            if model not in (None, self.query.model._meta.concrete_model):
                 raise _UnsupportedTranslation("Related model updates are not supported.")
             if hasattr(val, "resolve_expression"):
                 val = val.resolve_expression(

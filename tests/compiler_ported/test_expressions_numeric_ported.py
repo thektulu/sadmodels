@@ -5,7 +5,6 @@ from decimal import Decimal
 import pytest
 
 from sadmodels import NamespaceConfig, configure
-from sadmodels.db.backends.sqlalchemy.errors import UnsupportedTranslation
 from sadmodels.extracted.django.db import connection, models
 from sadmodels.extracted.django.db.models import DecimalField, ExpressionWrapper, F, Q, Value
 
@@ -105,7 +104,6 @@ def test_filter_decimal_expression():
 def test_decimal_expression():
     n = Number.objects.create(integer=1, decimal_value=Decimal("0.5"))
     n.decimal_value = F("decimal_value") - Decimal("0.4")
-    with pytest.raises(
-        UnsupportedTranslation, match="Related model updates are not supported"
-    ):
-        n.save()
+    n.save()
+    n.refresh_from_db()
+    assert n.decimal_value == Decimal("0.1")

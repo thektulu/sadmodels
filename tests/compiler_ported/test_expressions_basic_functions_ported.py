@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from sadmodels import NamespaceConfig, configure
-from sadmodels.db.backends.sqlalchemy.errors import UnsupportedTranslation
 from sadmodels.extracted.django.db import connection, models
 from sadmodels.extracted.django.db.models import Case, F, Value, When
 from sadmodels.extracted.django.db.models.functions import Cast, Coalesce, Concat, Lower, Upper
@@ -171,5 +170,4 @@ def test_slicing_of_f_expression_with_annotated_expression():
         ),
         first_two=F("new_name")[:3],
     )
-    with pytest.raises(UnsupportedTranslation, match="Unsupported Func 'ConcatPair'"):
-        set(qs.values_list("first_two", flat=True))
+    assert set(qs.values_list("first_two", flat=True)) == {"Exa", "EU:", "Tes"}

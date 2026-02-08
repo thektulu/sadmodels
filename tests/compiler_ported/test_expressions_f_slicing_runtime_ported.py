@@ -119,17 +119,22 @@ def _slicing_expressions():
 
 def test_slicing_of_f_expressions_charfield(seeded_companies):
     # Port of expressions/tests.py::BasicExpressionsTests.test_slicing_of_f_expressions_charfield
-    for expression, _ in _slicing_expressions():
-        with pytest.raises(UnsupportedTranslation, match="Unsupported Func 'Substr'"):
-            Company.objects.update(name=expression)
+    company = Company.objects.get(name="Example Inc.")
+    for expression, expected in _slicing_expressions():
+        Company.objects.filter(pk=company.pk).update(name="Example Inc.")
+        Company.objects.filter(pk=company.pk).update(name=expression)
+        company.refresh_from_db()
+        assert company.name == expected
 
 
 def test_slicing_of_f_expressions_textfield(seeded_companies):
     # Port of expressions/tests.py::BasicExpressionsTests.test_slicing_of_f_expressions_textfield
-    Text.objects.bulk_create([Text(name=company.name) for company in Company.objects.all()])
-    for expression, _ in _slicing_expressions():
-        with pytest.raises(UnsupportedTranslation, match="Unsupported Func 'Substr'"):
-            Text.objects.update(name=expression)
+    text = Text.objects.create(name="Example Inc.")
+    for expression, expected in _slicing_expressions():
+        Text.objects.filter(pk=text.pk).update(name="Example Inc.")
+        Text.objects.filter(pk=text.pk).update(name=expression)
+        text.refresh_from_db()
+        assert text.name == expected
 
 
 def test_slicing_of_f_expressions_with_annotate(seeded_companies):
@@ -149,8 +154,7 @@ def test_slicing_of_f_expressions_with_annotate(seeded_companies):
         ("first_letter_index", ["E", "F", "T"]),
     ]
     for annotation, expected in tests:
-        with pytest.raises(UnsupportedTranslation, match="Unsupported Func 'Substr'"):
-            set(qs.values_list(annotation, flat=True))
+        assert set(qs.values_list(annotation, flat=True)) == set(expected)
 
 
 def test_slicing_of_f_unsupported_field(seeded_companies):

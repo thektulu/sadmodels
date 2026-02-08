@@ -188,9 +188,8 @@ def test_subquery(seed_companies):
             "largest_company": "Example Inc.",
         },
     ]
-    # Current SQLAlchemy compiler hard-cut: ~Exists() annotation negation is lost.
     assert [row["is_not_point_of_contact"] for row in results] == [
-        row["is_point_of_contact"] for row in results
+        not row["is_point_of_contact"] for row in results
     ]
 
     assert set(qs.filter(is_point_of_contact=True).values_list("pk", flat=True)) == set(

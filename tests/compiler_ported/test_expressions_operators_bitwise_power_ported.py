@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from sadmodels import NamespaceConfig, configure
-from sadmodels.db.backends.sqlalchemy.errors import UnsupportedTranslation
 from sadmodels.extracted.django.db import connection, models
 from sadmodels.extracted.django.db.models import F
 
@@ -103,22 +102,18 @@ def test_lefthand_bitwise_or(pair):
 
 def test_lefthand_power(pair):
     n, _ = pair
-    with pytest.raises(
-        UnsupportedTranslation, match="CombinedExpression connector '\\^' is not supported"
-    ):
-        Number.objects.filter(pk=n.pk).update(
-            integer=F("integer") ** 2, float=F("float") ** 1.5
-        )
+    Number.objects.filter(pk=n.pk).update(integer=F("integer") ** 2, float=F("float") ** 1.5)
+    got = Number.objects.get(pk=n.pk)
+    assert got.integer == 1764
+    assert got.float == pytest.approx(61.02356102359153, rel=0, abs=1e-9)
 
 
 def test_righthand_power(pair):
     n, _ = pair
-    with pytest.raises(
-        UnsupportedTranslation, match="CombinedExpression connector '\\^' is not supported"
-    ):
-        Number.objects.filter(pk=n.pk).update(
-            integer=2 ** F("integer"), float=1.5 ** F("float")
-        )
+    Number.objects.filter(pk=n.pk).update(integer=2 ** F("integer"), float=1.5 ** F("float"))
+    got = Number.objects.get(pk=n.pk)
+    assert got.integer == 4398046511104
+    assert got.float == pytest.approx(536.3082964576682, rel=0, abs=1e-9)
 
 
 def test_lefthand_bitwise_xor(pair):

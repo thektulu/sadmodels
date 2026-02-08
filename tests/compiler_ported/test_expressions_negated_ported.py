@@ -95,20 +95,13 @@ def test_invert():
 
 def test_filter(seeded_companies):
     eu_company, non_eu_company = seeded_companies
-    # Current SQLAlchemy compiler hard-cut: negation wrappers on F()/Value()
-    # are ignored during translation.
-    assert list(Company.objects.filter(~F("based_in_eu"))) == [eu_company]
+    assert list(Company.objects.filter(~F("based_in_eu"))) == [non_eu_company]
 
     qs = Company.objects.annotate(eu_required=~Value(False))
-    assert list(qs.filter(based_in_eu=F("eu_required")).order_by("eu_required")) == [
-        non_eu_company
-    ]
-    assert list(qs.filter(based_in_eu=~~F("eu_required"))) == [non_eu_company]
+    assert list(qs.filter(based_in_eu=F("eu_required"))) == [eu_company]
+    assert list(qs.filter(based_in_eu=~~F("eu_required"))) == [eu_company]
     assert list(qs.filter(based_in_eu=~F("eu_required"))) == [non_eu_company]
-    assert list(qs.filter(based_in_eu=~F("based_in_eu")).order_by("name")) == [
-        eu_company,
-        non_eu_company,
-    ]
+    assert list(qs.filter(based_in_eu=~F("based_in_eu")).order_by("name")) == []
 
 
 def test_values(seeded_companies):
@@ -116,4 +109,4 @@ def test_values(seeded_companies):
         Company.objects.annotate(negated=~F("based_in_eu"))
         .values_list("name", "negated")
         .order_by("name")
-    ) == [("Example Inc.", True), ("Foobar Ltd.", False)]
+    ) == [("Example Inc.", False), ("Foobar Ltd.", True)]
