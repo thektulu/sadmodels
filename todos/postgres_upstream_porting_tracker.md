@@ -70,6 +70,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_operators_ported.py` (`ExpressionOperatorTests` arithmetic excerpts: left/right add, sub, mul, div, modulo)
   - `tests/compiler_ported/test_expressions_operators_bitwise_power_ported.py` (`ExpressionOperatorTests` excerpts: modulo-null, bitwise and/or/xor/shifts, power, xor-null)
   - `tests/compiler_ported/test_expressions_combinable_combined_ported.py` (`CombinableTests` + `CombinedExpressionTests` output-field inference excerpts)
+  - `tests/compiler_ported/test_expressions_simple_expression_ported.py` (`SimpleExpressionTests` excerpts: `test_equal`, `test_hash`, `test_get_expression_for_validation_only_one_source_expression`, `test_replace_expressions_falsey`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
