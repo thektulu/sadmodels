@@ -58,6 +58,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_ordering_joins_ported.py` (`test_tickets_2076_7256`, `test_ticket3037` excerpts)
   - `tests/compiler_ported/test_queries_tests_values_ordering_ported.py` (`test_tickets_5321_7070`, `test_ticket4358` excerpts)
   - `tests/compiler_ported/test_queries_tests_slicing_tofield_ported.py` (`QuerySetSupportsPythonIdioms` full excerpt, `WeirdQuerysetSlicingTests` excerpt, `ToFieldTests` excerpt)
+  - `tests/compiler_ported/test_queries_tests_exists_subquery_ported.py` (`ExistsSql` excerpt, `SubqueryTests` excerpt, `ValuesSubqueryTests.test_values_in_subquery`, `DoubleInSubqueryTests.test_double_subquery_in`)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -102,6 +103,7 @@ Porting rule:
   - joined relation ordering remains hard-cut in several paths (`order_by("note__note", ...)` -> `Joined/transformed order_by is not supported`; relation tokens like `"extra"` / `"creator"` are currently `Unknown order_by column ...`).
   - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
   - empty-slice query compilation currently hard-cuts in SQLAlchemy WHERE translation (`Where child is not a lookup.` from `NothingNode`), affecting zero-length slices and empty sliced subquery paths.
+  - `exists()` on empty sliced/distinct querysets inherits the same empty-slice `NothingNode` hard-cut (`Where child is not a lookup.`), so false-result upstream assertions are adapted to explicit hard-cut assertions.
   - runtime without Django settings means upstream `DateTimeField` slice fixtures that rely on implicit `TIME_ZONE` were adapted to `DateField` in local ports.
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
