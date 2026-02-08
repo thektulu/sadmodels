@@ -64,6 +64,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_comparison_ordered_ported.py` (`GeneratorExpressionTests.test_ticket10432`, `ComparisonTests.test_ticket8597`, `QuerysetOrderedTests` full excerpt)
   - `tests/compiler_ported/test_queries_tests_isnull_conditional_union_ported.py` (`IsNullTests` full excerpt, `ConditionalTests` excerpt, `UnionTests` full excerpt, `DefaultValuesInsertTest.test_no_extra_params`)
   - `tests/compiler_ported/test_queries_tests_exclude_nulls_ported.py` (`ExcludeTest17600` excerpt, `Exclude15786.test_ticket15786`, `NullInExcludeTest` excerpt, `EmptyStringsAsNullTest` full excerpt)
+  - `tests/compiler_ported/test_queries_tests_exclude_core_ported.py` (`ExcludeTests` core excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -108,6 +109,7 @@ Porting rule:
   - joined relation ordering remains hard-cut in several paths (`order_by("note__note", ...)` -> `Joined/transformed order_by is not supported`; relation tokens like `"extra"` / `"creator"` are currently `Unknown order_by column ...`).
   - additional ordering deltas from conditional paths: direct relation token `order_by("parent")` is currently `Unknown order_by column 'parent'`, and deep joined ordering (`"y__x__y__x__id"`) is hard-cut as joined/transformed ordering.
   - reverse-FK `exclude()` patterns from `ExcludeTest17600` are currently hard-cut during subquery FROM-clause assembly (`Base alias is missing from alias table mapping`).
+  - this same hard-cut currently affects a broader set of reverse/multivalued `exclude()` paths in `ExcludeTests` (to-field excludes, m2m-through excludes, reverse field-ref excludes, circular relation excludes, subquery+outerref excludes, and multivalued excludes).
   - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
   - empty-slice query compilation currently hard-cuts in SQLAlchemy WHERE translation (`Where child is not a lookup.` from `NothingNode`), affecting zero-length slices and empty sliced subquery paths.
   - `exists()` on empty sliced/distinct querysets inherits the same empty-slice `NothingNode` hard-cut (`Where child is not a lookup.`), so false-result upstream assertions are adapted to explicit hard-cut assertions.
