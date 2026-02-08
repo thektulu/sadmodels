@@ -72,6 +72,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_combinable_combined_ported.py` (`CombinableTests` + `CombinedExpressionTests` output-field inference excerpts)
   - `tests/compiler_ported/test_expressions_simple_expression_ported.py` (`SimpleExpressionTests` excerpts: `test_equal`, `test_hash`, `test_get_expression_for_validation_only_one_source_expression`, `test_replace_expressions_falsey`)
   - `tests/compiler_ported/test_expressions_f_tests_ported.py` (`FTests` excerpts: `test_deepcopy`, `test_deconstruct`, `test_equal`, `test_hash`, `test_not_equal_Value`, `test_contains`, `test_replace_expressions_transform`)
+  - `tests/compiler_ported/test_expressions_f_slicing_validation_ported.py` (`BasicExpressionsTests` F-slice validation excerpts: negative index, stop<start, invalid type, step)
   - `tests/compiler_ported/test_expressions_combined_runtime_ported.py` (`CombinedExpressionTests` runtime excerpt: `test_mixed_char_date_with_annotate`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
