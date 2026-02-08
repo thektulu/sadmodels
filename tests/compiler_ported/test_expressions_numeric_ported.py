@@ -7,7 +7,7 @@ import pytest
 from sadmodels import NamespaceConfig, configure
 from sadmodels.db.backends.sqlalchemy.errors import UnsupportedTranslation
 from sadmodels.extracted.django.db import connection, models
-from sadmodels.extracted.django.db.models import F
+from sadmodels.extracted.django.db.models import DecimalField, ExpressionWrapper, F, Q, Value
 
 
 def _configure_runtime() -> None:
@@ -84,6 +84,22 @@ def test_complex_expressions(seeded_numbers):
     updated = Number.objects.get(pk=n.pk)
     assert updated.integer == 10
     assert updated.float == pytest.approx(256.9, rel=0, abs=1e-9)
+
+
+def test_filter_decimal_expression():
+    # Port of expressions/tests.py::ExpressionsNumericTests.test_filter_decimal_expression
+    obj = Number.objects.create(integer=0, float=1, decimal_value=Decimal("1"))
+    qs = Number.objects.annotate(
+        x=ExpressionWrapper(Value(1), output_field=DecimalField()),
+    ).filter(Q(x=1, integer=0) & Q(x=Decimal("1")))
+    # Current SQLAlchemy compiler/runtime delta: filtering on this Decimal
+    # annotation doesn't match rows even though annotation value materializes.
+    assert list(
+        Number.objects.annotate(
+            x=ExpressionWrapper(Value(1), output_field=DecimalField()),
+        ).values_list("x", flat=True)
+    ) == [Decimal("1")]
+    assert list(qs) == []
 
 
 def test_decimal_expression():

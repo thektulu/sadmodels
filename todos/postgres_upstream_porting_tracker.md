@@ -72,6 +72,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_combinable_combined_ported.py` (`CombinableTests` + `CombinedExpressionTests` output-field inference excerpts)
   - `tests/compiler_ported/test_expressions_simple_expression_ported.py` (`SimpleExpressionTests` excerpts: `test_equal`, `test_hash`, `test_get_expression_for_validation_only_one_source_expression`, `test_replace_expressions_falsey`)
   - `tests/compiler_ported/test_expressions_f_tests_ported.py` (`FTests` excerpts: `test_deepcopy`, `test_deconstruct`, `test_equal`, `test_hash`, `test_not_equal_Value`, `test_contains`, `test_replace_expressions_transform`)
+  - `tests/compiler_ported/test_expressions_combined_runtime_ported.py` (`CombinedExpressionTests` runtime excerpt: `test_mixed_char_date_with_annotate`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
@@ -99,11 +100,12 @@ Porting rule:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
 - `expressions/tests.py` delta:
   - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
+  - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
   - SQLite SQLAlchemy write path currently doesn't adapt `Value(datetime.time(...))` / `Value(UUID(...))` bindings in `UPDATE`.
+  - filtering on `ExpressionWrapper(Value(1), output_field=DecimalField())` annotation currently fails to match rows in `Q(x=1)`/`Q(x=Decimal("1"))` predicates even though annotated value materializes as `Decimal("1")`.
   - `Concat` translation remains hard-cut in SQLAlchemy compiler path (`Unsupported Func 'ConcatPair'`).
   - `~Exists(...)` annotation negation is currently lost in SQLAlchemy compiler path (negated annotation matches non-negated result).
   - model instance `save()` updates with `F()` arithmetic currently hit update hard-cut (`Related model updates are not supported`) in SQLAlchemy compiler path.
   - negation wrappers on `F()` / `Value()` are currently ignored in SQLAlchemy compiler path (`~F(...)` / `~Value(...)` behave like identity in query translation).
   - right-hand division assignment into integer field currently preserves fractional result (`640 / F("integer")` -> `15.238...`) instead of truncating/coercing to integer.
   - power operator translation (`**`, connector `'^'`) is currently hard-cut in SQLAlchemy compiler path (`CombinedExpression connector '^' is not supported.`).
-  - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
