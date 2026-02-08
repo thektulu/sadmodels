@@ -59,6 +59,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_values_ordering_ported.py` (`test_tickets_5321_7070`, `test_ticket4358` excerpts)
   - `tests/compiler_ported/test_queries_tests_slicing_tofield_ported.py` (`QuerySetSupportsPythonIdioms` full excerpt, `WeirdQuerysetSlicingTests` excerpt, `ToFieldTests` excerpt)
   - `tests/compiler_ported/test_queries_tests_exists_subquery_ported.py` (`ExistsSql` excerpt, `SubqueryTests` excerpt, `ValuesSubqueryTests.test_values_in_subquery`, `DoubleInSubqueryTests.test_double_subquery_in`)
+  - `tests/compiler_ported/test_queries_tests_bitwise_ops_ported.py` (`QuerySetBitwiseOperationTests` full excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
