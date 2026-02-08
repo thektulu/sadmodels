@@ -156,6 +156,12 @@ def _single_alias_tables(query):
 def _collect_cols_from_expression(expr, out):
     if expr is None:
         return
+    if isinstance(expr, Query):
+        # Correlated subqueries may reference outer query aliases/columns.
+        for col in expr.get_external_cols():
+            if isinstance(col, Col):
+                out[col.alias].add(col.target.column)
+        return
     if isinstance(expr, Col):
         out[expr.alias].add(expr.target.column)
         return
@@ -1104,6 +1110,22 @@ def _literal_text_rhs(rhs, lookup_name):
     return str(rhs)
 
 
+def _text_rhs(rhs, lookup_name):
+    if rhs is None:
+        raise _UnsupportedTranslation(f"{lookup_name} lookup rhs cannot be None.")
+    if _is_sa_clause_element(rhs):
+        return sa_cast(rhs, sa_types.Text())
+    return str(rhs)
+
+
+def _concat_text(parts):
+    expr = None
+    for part in parts:
+        item = sa_cast(part, sa_types.Text()) if _is_sa_clause_element(part) else literal(str(part))
+        expr = item if expr is None else expr.op("||")(item)
+    return expr
+
+
 def _translate_lookup(
     lookup, alias_tables, base_alias, query, connection, outer_alias_tables=None
 ):
@@ -1186,26 +1208,40 @@ def _translate_lookup(
             raise _unsupported_backend_capability(
                 "JSON contains lookup is not supported on this backend."
             )
-        rhs = _literal_text_rhs(rhs, name)
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return lhs_expr.like(_concat_text(["%", rhs, "%"]))
         return lhs_expr.like(f"%{rhs}%")
     if name == "icontains":
-        rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(lhs_expr).like(f"%{rhs}%")
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return func.lower(lhs_expr).like(func.lower(_concat_text(["%", rhs, "%"])))
+        return func.lower(lhs_expr).like(f"%{rhs.lower()}%")
     if name == "startswith":
-        rhs = _literal_text_rhs(rhs, name)
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return lhs_expr.like(_concat_text([rhs, "%"]))
         return lhs_expr.like(f"{rhs}%")
     if name == "istartswith":
-        rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(lhs_expr).like(f"{rhs}%")
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return func.lower(lhs_expr).like(func.lower(_concat_text([rhs, "%"])))
+        return func.lower(lhs_expr).like(f"{rhs.lower()}%")
     if name == "endswith":
-        rhs = _literal_text_rhs(rhs, name)
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return lhs_expr.like(_concat_text(["%", rhs]))
         return lhs_expr.like(f"%{rhs}")
     if name == "iendswith":
-        rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(lhs_expr).like(f"%{rhs}")
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return func.lower(lhs_expr).like(func.lower(_concat_text(["%", rhs])))
+        return func.lower(lhs_expr).like(f"%{rhs.lower()}")
     if name == "iexact":
-        rhs = _literal_text_rhs(rhs, name).lower()
-        return func.lower(lhs_expr) == rhs
+        rhs = _text_rhs(rhs, name)
+        if _is_sa_clause_element(rhs):
+            return func.lower(lhs_expr) == func.lower(rhs)
+        return func.lower(lhs_expr) == rhs.lower()
     if name == "range":
         if not isinstance(rhs, (list, tuple)) or len(rhs) != 2:
             raise _UnsupportedTranslation("Range lookup rhs must be a 2-item sequence.")

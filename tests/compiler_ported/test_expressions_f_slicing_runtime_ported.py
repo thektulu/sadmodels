@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 
 from sadmodels import NamespaceConfig, configure
-from sadmodels.db.backends.sqlalchemy.errors import UnsupportedTranslation
 from sadmodels.extracted.django.db import NotSupportedError, connection, models
 from sadmodels.extracted.django.db.models import Exists, F, OuterRef
 
@@ -166,8 +165,5 @@ def test_slicing_of_f_unsupported_field(seeded_companies):
 def test_slicing_of_outerref(seeded_companies):
     # Port of expressions/tests.py::BasicExpressionsTests.test_slicing_of_outerref
     inner = Company.objects.filter(name__startswith=OuterRef("ceo__firstname")[0])
-    outer = Company.objects.filter(Exists(inner)).values_list("name", flat=True)
-    with pytest.raises(
-        UnsupportedTranslation, match="Unknown column 'firstname' on alias"
-    ):
-        list(outer)
+    outer = Company.objects.filter(Exists(inner)).order_by("name").values_list("name", flat=True)
+    assert list(outer) == ["Foobar Ltd."]

@@ -125,4 +125,4 @@ Porting rule:
   - bilateral custom transform execution remains hard-cut (`Unsupported Func 'UpperBilateralTransform'`, `Unsupported Func 'Div3BilateralTransform'`, `Unsupported Func 'Mult3BilateralTransform'`), and transformed `order_by()` paths are hard-cut (`Joined/transformed order_by is not supported`).
   - `YearTransform` custom date transform paths currently hard-cut at function translation (`Unsupported Func 'YearTransform'`) before custom year lookup SQL can run.
 - `expressions/tests.py` delta:
-  - `OuterRef("...")[0]` slicing path currently fails alias/column resolution in SQLAlchemy compiler (`Unknown column 'firstname' on alias ...`).
+  - no remaining known compiler deltas in currently ported excerpts.
