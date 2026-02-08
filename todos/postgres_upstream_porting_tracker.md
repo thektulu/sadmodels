@@ -73,6 +73,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_simple_expression_ported.py` (`SimpleExpressionTests` excerpts: `test_equal`, `test_hash`, `test_get_expression_for_validation_only_one_source_expression`, `test_replace_expressions_falsey`)
   - `tests/compiler_ported/test_expressions_f_tests_ported.py` (`FTests` excerpts: `test_deepcopy`, `test_deconstruct`, `test_equal`, `test_hash`, `test_not_equal_Value`, `test_contains`, `test_replace_expressions_transform`)
   - `tests/compiler_ported/test_expressions_f_slicing_validation_ported.py` (`BasicExpressionsTests` F-slice validation excerpts: negative index, stop<start, invalid type, step)
+  - `tests/compiler_ported/test_expressions_f_slicing_runtime_ported.py` (`BasicExpressionsTests` F-slice runtime excerpts: char/text update paths, annotate slices, unsupported numeric slice, outerref slice)
   - `tests/compiler_ported/test_expressions_combined_runtime_ported.py` (`CombinedExpressionTests` runtime excerpt: `test_mixed_char_date_with_annotate`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
@@ -104,6 +105,8 @@ Porting rule:
   - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
   - SQLite SQLAlchemy write path currently doesn't adapt `Value(datetime.time(...))` / `Value(UUID(...))` bindings in `UPDATE`.
   - filtering on `ExpressionWrapper(Value(1), output_field=DecimalField())` annotation currently fails to match rows in `Q(x=1)`/`Q(x=Decimal("1"))` predicates even though annotated value materializes as `Decimal("1")`.
+  - F-slicing runtime translation is currently hard-cut because `Substr` function translation is unsupported in SQLAlchemy compiler path.
+  - `OuterRef("...")[0]` slicing path currently fails alias/column resolution in SQLAlchemy compiler (`Unknown column 'firstname' on alias ...`).
   - `Concat` translation remains hard-cut in SQLAlchemy compiler path (`Unsupported Func 'ConcatPair'`).
   - `~Exists(...)` annotation negation is currently lost in SQLAlchemy compiler path (negated annotation matches non-negated result).
   - model instance `save()` updates with `F()` arithmetic currently hit update hard-cut (`Related model updates are not supported`) in SQLAlchemy compiler path.
