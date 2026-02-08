@@ -57,6 +57,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_query_construction_ported.py` (`test_heterogeneous_qs_combination`, `test_ticket10181`, `test_error_raised_on_filter_with_dictionary` excerpts)
   - `tests/compiler_ported/test_queries_tests_ordering_joins_ported.py` (`test_tickets_2076_7256`, `test_ticket3037` excerpts)
   - `tests/compiler_ported/test_queries_tests_values_ordering_ported.py` (`test_tickets_5321_7070`, `test_ticket4358` excerpts)
+  - `tests/compiler_ported/test_queries_tests_slicing_tofield_ported.py` (`QuerySetSupportsPythonIdioms` full excerpt, `WeirdQuerysetSlicingTests` excerpt, `ToFieldTests` excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -81,6 +82,7 @@ Porting rule:
   - `tests/compiler_ported/test_custom_lookups_call_order_ported.py` (`LookupTransformCallOrderTests` excerpt)
   - `tests/compiler_ported/test_custom_lookups_core_ported.py` (`LookupTests` core excerpts)
   - `tests/compiler_ported/test_custom_lookups_registration_ported.py` (`CustomizedMethodsTests` + `RegisterLookupTests` + `SubqueryTransformTests.test_subquery_usage` excerpts)
+  - `tests/compiler_ported/test_custom_lookups_bilateral_yearlte_ported.py` (`LookupTests` leftovers: `test_custom_lookup_with_subquery`, `test_custom_exact_lookup_none_rhs`, `test_birthdate_month`; `BilateralTransformTests` full excerpt; `YearLteTests` core excerpt: `test_year_lte`, `test_year_lte_fexpr`, `test_year_lte_sql`, `test_postgres_year_exact`)
 
 ## Notes
 
@@ -99,9 +101,14 @@ Porting rule:
   - reverse relation token in `order_by("categoryitem")` is currently unsupported in SQLAlchemy compiler (`Unknown order_by column 'categoryitem'`).
   - joined relation ordering remains hard-cut in several paths (`order_by("note__note", ...)` -> `Joined/transformed order_by is not supported`; relation tokens like `"extra"` / `"creator"` are currently `Unknown order_by column ...`).
   - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
+  - empty-slice query compilation currently hard-cuts in SQLAlchemy WHERE translation (`Where child is not a lookup.` from `NothingNode`), affecting zero-length slices and empty sliced subquery paths.
+  - runtime without Django settings means upstream `DateTimeField` slice fixtures that rely on implicit `TIME_ZONE` were adapted to `DateField` in local ports.
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
   - dynamic custom lookup/transform factories (`lookupfunc_*` / `transformfunc_*`) currently fail at SQLAlchemy translation (`Lookup None is not supported`, `Unsupported Func 'SQLFuncTransform'`).
+  - custom lookup `NotEqual(lookup_name='ne')` execution is currently hard-cut in SQLAlchemy translation (`Lookup 'ne' is not supported`).
+  - bilateral custom transform execution remains hard-cut (`Unsupported Func 'UpperBilateralTransform'`, `Unsupported Func 'Div3BilateralTransform'`, `Unsupported Func 'Mult3BilateralTransform'`), and transformed `order_by()` paths are hard-cut (`Joined/transformed order_by is not supported`).
+  - `YearTransform` custom date transform paths currently hard-cut at function translation (`Unsupported Func 'YearTransform'`) before custom year lookup SQL can run.
 - `expressions/tests.py` delta:
   - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
   - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
