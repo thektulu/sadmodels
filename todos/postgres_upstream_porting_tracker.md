@@ -71,6 +71,7 @@ Porting rule:
   - `tests/compiler_ported/test_expressions_operators_bitwise_power_ported.py` (`ExpressionOperatorTests` excerpts: modulo-null, bitwise and/or/xor/shifts, power, xor-null)
   - `tests/compiler_ported/test_expressions_combinable_combined_ported.py` (`CombinableTests` + `CombinedExpressionTests` output-field inference excerpts)
   - `tests/compiler_ported/test_expressions_simple_expression_ported.py` (`SimpleExpressionTests` excerpts: `test_equal`, `test_hash`, `test_get_expression_for_validation_only_one_source_expression`, `test_replace_expressions_falsey`)
+  - `tests/compiler_ported/test_expressions_f_tests_ported.py` (`FTests` excerpts: `test_deepcopy`, `test_deconstruct`, `test_equal`, `test_hash`, `test_not_equal_Value`, `test_contains`, `test_replace_expressions_transform`)
 - [ ] `django-main/tests/aggregation_regress/tests.py`
 - [ ] `django-main/tests/custom_lookups/tests.py`
   local progress:
@@ -105,3 +106,4 @@ Porting rule:
   - negation wrappers on `F()` / `Value()` are currently ignored in SQLAlchemy compiler path (`~F(...)` / `~Value(...)` behave like identity in query translation).
   - right-hand division assignment into integer field currently preserves fractional result (`640 / F("integer")` -> `15.238...`) instead of truncating/coercing to integer.
   - power operator translation (`**`, connector `'^'`) is currently hard-cut in SQLAlchemy compiler path (`CombinedExpression connector '^' is not supported.`).
+  - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
