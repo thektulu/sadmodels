@@ -119,7 +119,7 @@ def test_right_hand_division(pair):
     n, _ = pair
     Number.objects.filter(pk=n.pk).update(integer=640 / F("integer"), float=42.7 / F("float"))
     got = Number.objects.get(pk=n.pk)
-    assert got.integer == pytest.approx(15.238095238095237, rel=0, abs=1e-12)
+    assert got.integer == 15
     assert got.float == pytest.approx(2.755, rel=0, abs=1e-3)
 
 

@@ -91,14 +91,12 @@ def test_filter_decimal_expression():
     qs = Number.objects.annotate(
         x=ExpressionWrapper(Value(1), output_field=DecimalField()),
     ).filter(Q(x=1, integer=0) & Q(x=Decimal("1")))
-    # Current SQLAlchemy compiler/runtime delta: filtering on this Decimal
-    # annotation doesn't match rows even though annotation value materializes.
     assert list(
         Number.objects.annotate(
             x=ExpressionWrapper(Value(1), output_field=DecimalField()),
         ).values_list("x", flat=True)
     ) == [Decimal("1")]
-    assert list(qs) == []
+    assert list(qs) == [obj]
 
 
 def test_decimal_expression():

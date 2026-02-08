@@ -23,7 +23,6 @@ from sadmodels.extracted.django.db.models import (
     Value,
 )
 from sadmodels.extracted.django.db.models.expressions import OutputFieldIsNoneError
-from sadmodels.extracted.django.db.utils import ProgrammingError
 
 
 def _configure_runtime() -> None:
@@ -85,28 +84,34 @@ def clean_tables():
 
 
 def test_update_timefield_using_value():
-    TimeModel.objects.create()
-    with pytest.raises(ProgrammingError, match="type 'datetime.time' is not supported"):
-        TimeModel.objects.update(time=Value(datetime.time(1), output_field=TimeField()))
+    obj = TimeModel.objects.create()
+    TimeModel.objects.update(time=Value(datetime.time(1), output_field=TimeField()))
+    obj.refresh_from_db()
+    assert obj.time == datetime.time(1)
 
 
 def test_update_uuidfield_using_value():
     target = uuid.UUID("12345678-9012-3456-7890-123456789012")
-    UUIDModel.objects.create()
-    with pytest.raises(ProgrammingError, match="type 'UUID' is not supported"):
-        UUIDModel.objects.update(uuid=Value(target, output_field=UUIDField()))
+    obj = UUIDModel.objects.create()
+    UUIDModel.objects.update(uuid=Value(target, output_field=UUIDField()))
+    obj.refresh_from_db()
+    assert obj.uuid == target
 
 
 def test_deconstruct():
     value = Value("name")
-    with pytest.raises(ModuleNotFoundError, match="No module named 'django'"):
-        value.deconstruct()
+    path, args, kwargs = value.deconstruct()
+    assert path == "sadmodels.extracted.django.db.models.Value"
+    assert args == ("name",)
+    assert kwargs == {}
 
 
 def test_deconstruct_output_field():
     value = Value("name", output_field=CharField())
-    with pytest.raises(ModuleNotFoundError, match="No module named 'django'"):
-        value.deconstruct()
+    path, args, kwargs = value.deconstruct()
+    assert path == "sadmodels.extracted.django.db.models.Value"
+    assert args == ("name",)
+    assert isinstance(kwargs["output_field"], CharField)
 
 
 def test_value_repr():

@@ -125,9 +125,4 @@ Porting rule:
   - bilateral custom transform execution remains hard-cut (`Unsupported Func 'UpperBilateralTransform'`, `Unsupported Func 'Div3BilateralTransform'`, `Unsupported Func 'Mult3BilateralTransform'`), and transformed `order_by()` paths are hard-cut (`Joined/transformed order_by is not supported`).
   - `YearTransform` custom date transform paths currently hard-cut at function translation (`Unsupported Func 'YearTransform'`) before custom year lookup SQL can run.
 - `expressions/tests.py` delta:
-  - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
-  - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
-  - SQLite SQLAlchemy write path currently doesn't adapt `Value(datetime.time(...))` / `Value(UUID(...))` bindings in `UPDATE`.
-  - filtering on `ExpressionWrapper(Value(1), output_field=DecimalField())` annotation currently fails to match rows in `Q(x=1)`/`Q(x=Decimal("1"))` predicates even though annotated value materializes as `Decimal("1")`.
   - `OuterRef("...")[0]` slicing path currently fails alias/column resolution in SQLAlchemy compiler (`Unknown column 'firstname' on alias ...`).
-  - right-hand division assignment into integer field currently preserves fractional result (`640 / F("integer")` -> `15.238...`) instead of truncating/coercing to integer.

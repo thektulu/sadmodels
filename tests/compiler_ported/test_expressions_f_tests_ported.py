@@ -20,8 +20,10 @@ def test_deepcopy():
 def test_deconstruct():
     # Port of expressions/tests.py::FTests.test_deconstruct
     f = F("name")
-    with pytest.raises(ModuleNotFoundError, match="No module named 'django'"):
-        f.deconstruct()
+    path, args, kwargs = f.deconstruct()
+    assert path == "sadmodels.extracted.django.db.models.F"
+    assert args == ("name",)
+    assert kwargs == {}
 
 
 def test_equal():

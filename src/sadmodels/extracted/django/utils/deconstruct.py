@@ -3,6 +3,12 @@ from importlib import import_module
 from sadmodels.extracted.django.utils.version import get_docs_version
 
 
+def _sadmodels_path(path):
+    if path.startswith("django."):
+        return f"sadmodels.extracted.{path}"
+    return path
+
+
 def deconstructible(*args, path=None):
     """
     Class decorator that allows the decorated class to be serialized
@@ -25,10 +31,12 @@ def deconstructible(*args, path=None):
             """
             # Fallback version
             if path and type(obj) is klass:
-                module_name, _, name = path.rpartition(".")
+                import_path = _sadmodels_path(path)
+                module_name, _, name = import_path.rpartition(".")
             else:
                 module_name = obj.__module__
                 name = obj.__class__.__name__
+                import_path = f"{module_name}.{name}"
             # Make sure it's actually there and not an inner class
             module = import_module(module_name)
             if not hasattr(module, name):
@@ -42,11 +50,7 @@ def deconstructible(*args, path=None):
                     "#serializing-values" % (name, module_name, get_docs_version())
                 )
             return (
-                (
-                    path
-                    if path and type(obj) is klass
-                    else f"{obj.__class__.__module__}.{name}"
-                ),
+                import_path,
                 obj._constructor_args[0],
                 obj._constructor_args[1],
             )

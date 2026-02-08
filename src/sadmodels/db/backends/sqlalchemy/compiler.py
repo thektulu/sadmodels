@@ -635,8 +635,7 @@ def _translate_case_expression(
     return sa_case(*when_pairs, else_=default_expr)
 
 
-def _sqlalchemy_type_for_cast(cast_expr):
-    output_field = cast_expr.output_field
+def _sqlalchemy_type_for_output_field(output_field):
     internal_type = output_field.get_internal_type()
 
     if internal_type in {
@@ -673,8 +672,16 @@ def _sqlalchemy_type_for_cast(cast_expr):
     if internal_type in {"JSONField"}:
         return sa_types.JSON()
 
+    return None
+
+
+def _sqlalchemy_type_for_cast(cast_expr):
+    output_field = cast_expr.output_field
+    sa_type = _sqlalchemy_type_for_output_field(output_field)
+    if sa_type is not None:
+        return sa_type
     raise _UnsupportedTranslation(
-        f"Cast() to output field {internal_type!r} is not supported."
+        f"Cast() to output field {output_field.get_internal_type()!r} is not supported."
     )
 
 
@@ -973,7 +980,18 @@ def _translate_expression(
     if isinstance(expr, F):
         return _resolve_column_for_ref(query.model, expr.name, alias_tables, base_alias)
     if isinstance(expr, Value):
-        return literal(expr.value)
+        value = expr.value
+        output_field = getattr(expr, "_output_field_or_none", None)
+        if output_field is not None and hasattr(output_field, "get_db_prep_value"):
+            value = output_field.get_db_prep_value(value, connection)
+        sa_type = (
+            _sqlalchemy_type_for_output_field(output_field)
+            if output_field is not None
+            else None
+        )
+        if sa_type is not None:
+            return literal(value, type_=sa_type)
+        return literal(value)
     if isinstance(expr, NegatedExpression):
         inner_expr = _translate_expression(
             expr.expression,
@@ -985,7 +1003,7 @@ def _translate_expression(
         )
         return not_(inner_expr)
     if isinstance(expr, ExpressionWrapper):
-        return _translate_expression(
+        wrapped = _translate_expression(
             expr.expression,
             alias_tables,
             base_alias,
@@ -993,6 +1011,12 @@ def _translate_expression(
             connection,
             outer_alias_tables=outer_alias_tables,
         )
+        output_field = getattr(expr, "_output_field_or_none", None)
+        if output_field is not None:
+            sa_type = _sqlalchemy_type_for_output_field(output_field)
+            if sa_type is not None:
+                return sa_cast(wrapped, sa_type)
+        return wrapped
     if isinstance(expr, CombinedExpression):
         return _translate_combined_expression(
             expr,
@@ -1840,6 +1864,17 @@ class SQLUpdateCompiler(ExtractedSQLUpdateCompiler):
         base_alias = _base_alias(self.query)
         alias_tables = {base_alias: sa_table}
         assignments = {}
+        integer_field_types = {
+            "AutoField",
+            "BigAutoField",
+            "SmallAutoField",
+            "IntegerField",
+            "BigIntegerField",
+            "SmallIntegerField",
+            "PositiveIntegerField",
+            "PositiveBigIntegerField",
+            "PositiveSmallIntegerField",
+        }
         for field, model, val in self.query.values:
             if model not in (None, self.query.model._meta.concrete_model):
                 raise _UnsupportedTranslation("Related model updates are not supported.")
@@ -1867,13 +1902,16 @@ class SQLUpdateCompiler(ExtractedSQLUpdateCompiler):
 
             val = field.get_db_prep_save(val, connection=self.connection)
             if hasattr(val, "resolve_expression"):
-                assignments[field.column] = _translate_expression(
+                translated = _translate_expression(
                     val,
                     alias_tables,
                     base_alias,
                     self.query,
                     self.connection,
                 )
+                if field.get_internal_type() in integer_field_types:
+                    translated = sa_cast(translated, sa_types.BigInteger())
+                assignments[field.column] = translated
             else:
                 assignments[field.column] = val
 
