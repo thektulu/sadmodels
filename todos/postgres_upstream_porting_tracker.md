@@ -60,6 +60,7 @@ Porting rule:
   - `tests/compiler_ported/test_queries_tests_slicing_tofield_ported.py` (`QuerySetSupportsPythonIdioms` full excerpt, `WeirdQuerysetSlicingTests` excerpt, `ToFieldTests` excerpt)
   - `tests/compiler_ported/test_queries_tests_exists_subquery_ported.py` (`ExistsSql` excerpt, `SubqueryTests` excerpt, `ValuesSubqueryTests.test_values_in_subquery`, `DoubleInSubqueryTests.test_double_subquery_in`)
   - `tests/compiler_ported/test_queries_tests_bitwise_ops_ported.py` (`QuerySetBitwiseOperationTests` full excerpt)
+  - `tests/compiler_ported/test_queries_tests_clone_empty_values_ported.py` (`CloneTests` full excerpt, `EmptyQuerySetTests` full excerpt, `ValuesQuerysetTests` excerpt)
 - [ ] `django-main/tests/expressions/tests.py`
   local progress:
   - `tests/compiler_ported/test_expressions_value_ported.py` (`ValueTests` expanded excerpt)
@@ -106,6 +107,8 @@ Porting rule:
   - empty-slice query compilation currently hard-cuts in SQLAlchemy WHERE translation (`Where child is not a lookup.` from `NothingNode`), affecting zero-length slices and empty sliced subquery paths.
   - `exists()` on empty sliced/distinct querysets inherits the same empty-slice `NothingNode` hard-cut (`Where child is not a lookup.`), so false-result upstream assertions are adapted to explicit hard-cut assertions.
   - runtime without Django settings means upstream `DateTimeField` slice fixtures that rely on implicit `TIME_ZONE` were adapted to `DateField` in local ports.
+  - `extra(...).values()/values_list()` shapes currently hard-cut through SQL compiler translatability gate (`Only non-select_related selects are supported.`) before/alongside `extra_select` rejection paths.
+  - clone test pickle behavior differs: adding a dynamic unpicklable attribute onto cached model instances doesn’t currently make queryset pickling fail.
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
   - dynamic custom lookup/transform factories (`lookupfunc_*` / `transformfunc_*`) currently fail at SQLAlchemy translation (`Lookup None is not supported`, `Unsupported Func 'SQLFuncTransform'`).
