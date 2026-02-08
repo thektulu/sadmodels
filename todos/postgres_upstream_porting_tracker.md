@@ -80,6 +80,7 @@ Porting rule:
   local progress:
   - `tests/compiler_ported/test_custom_lookups_call_order_ported.py` (`LookupTransformCallOrderTests` excerpt)
   - `tests/compiler_ported/test_custom_lookups_core_ported.py` (`LookupTests` core excerpts)
+  - `tests/compiler_ported/test_custom_lookups_registration_ported.py` (`CustomizedMethodsTests` + `RegisterLookupTests` + `SubqueryTransformTests.test_subquery_usage` excerpts)
 
 ## Notes
 
@@ -100,6 +101,7 @@ Porting rule:
   - `values().distinct().order_by(...)` path currently routes through `extra_select`/qualify shaping and is hard-cut in SQLAlchemy compiler (`Select has extra/qualify not supported by SA compiler.`).
 - `custom_lookups/tests.py` delta:
   - runtime lookup/transform registration works, but SQLAlchemy compiler currently hard-cuts evaluation for custom lookup/transform SQL (`Lookup 'div3'`, `Extract lookup 'testyear'`, custom transform funcs).
+  - dynamic custom lookup/transform factories (`lookupfunc_*` / `transformfunc_*`) currently fail at SQLAlchemy translation (`Lookup None is not supported`, `Unsupported Func 'SQLFuncTransform'`).
 - `expressions/tests.py` delta:
   - `Value.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
   - `F.deconstruct()` currently tries importing `django.*` path (hard failure in fork-only runtime).
