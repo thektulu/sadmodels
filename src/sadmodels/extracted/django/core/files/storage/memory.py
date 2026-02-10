@@ -9,7 +9,7 @@ import os
 import pathlib
 from urllib.parse import urljoin
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.extracted.django.conf import global_settings
 from sadmodels.extracted.django.core.files.base import ContentFile
 from sadmodels.extracted.django.core.signals import setting_changed
 from sadmodels.extracted.django.utils._os import safe_join
@@ -187,7 +187,7 @@ class InMemoryStorage(Storage, StorageSettingsMixin):
 
     @cached_property
     def base_location(self):
-        return self._value_or_setting(self._location, settings.MEDIA_ROOT)
+        return self._value_or_setting(self._location, global_settings.MEDIA_ROOT)
 
     @cached_property
     def location(self):
@@ -197,18 +197,19 @@ class InMemoryStorage(Storage, StorageSettingsMixin):
     def base_url(self):
         if self._base_url is not None and not self._base_url.endswith("/"):
             self._base_url += "/"
-        return self._value_or_setting(self._base_url, settings.MEDIA_URL)
+        return self._value_or_setting(self._base_url, global_settings.MEDIA_URL)
 
     @cached_property
     def file_permissions_mode(self):
         return self._value_or_setting(
-            self._file_permissions_mode, settings.FILE_UPLOAD_PERMISSIONS
+            self._file_permissions_mode, global_settings.FILE_UPLOAD_PERMISSIONS
         )
 
     @cached_property
     def directory_permissions_mode(self):
         return self._value_or_setting(
-            self._directory_permissions_mode, settings.FILE_UPLOAD_DIRECTORY_PERMISSIONS
+            self._directory_permissions_mode,
+            global_settings.FILE_UPLOAD_DIRECTORY_PERMISSIONS,
         )
 
     def _relative_path(self, name):

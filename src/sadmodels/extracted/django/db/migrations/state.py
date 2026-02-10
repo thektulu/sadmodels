@@ -634,8 +634,8 @@ class StateApps(Namespaces):
         # mess things up with partial states (due to lack of dependencies)
         self.real_models = []
         for namespace in real_namespaces:
-            namespace = global_apps.get_namespace_config(namespace)
-            for model in namespace.get_models():
+            namespace_config = global_apps.get_namespace_config(namespace)
+            for model in namespace_config.get_models():
                 self.real_models.append(ModelState.from_model(model, exclude_rels=True))
         # Populate the namespace registry with a stub for each application.
         namespaces = {model_state.namespace for model_state in models.values()}

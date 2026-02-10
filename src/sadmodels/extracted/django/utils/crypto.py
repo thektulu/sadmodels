@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import secrets
 
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.utils.encoding import force_bytes
 
 
@@ -19,13 +18,13 @@ class InvalidAlgorithm(ValueError):
 def salted_hmac(key_salt, value, secret=None, *, algorithm="sha1"):
     """
     Return the HMAC of 'value', using a key generated from key_salt and a
-    secret (which defaults to settings.SECRET_KEY). Default algorithm is SHA1,
-    but any algorithm name supported by hashlib can be passed.
+    secret. Default algorithm is SHA1, but any hashlib-supported algorithm
+    can be passed.
 
     A different key_salt should be passed in for every application of HMAC.
     """
     if secret is None:
-        secret = settings.SECRET_KEY
+        raise ValueError("secret is required in sadmodels sharp-cut mode.")
 
     key_salt = force_bytes(key_salt)
     secret = force_bytes(secret)

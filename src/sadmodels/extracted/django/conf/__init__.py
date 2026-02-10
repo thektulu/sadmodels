@@ -256,4 +256,12 @@ class UserSettingsHolder:
         }
 
 
-settings = LazySettings()
+legacy_settings = LazySettings()
+
+
+def __getattr__(name):
+    if name == "settings":
+        raise AttributeError(
+            "sadmodels sharp-cut mode removed 'settings'. Use runtime configure()/get_runtime() APIs."
+        )
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

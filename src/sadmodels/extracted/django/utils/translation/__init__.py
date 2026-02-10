@@ -1,11 +1,12 @@
 """
-Internationalization support.
+Sharp-cut translation layer for sadmodels ORM mode.
+
+Internationalization catalogs are pruned; translation helpers are identity/no-op.
 """
 
 from contextlib import ContextDecorator
 from decimal import ROUND_UP, Decimal
 
-from sadmodels.extracted.django.utils.autoreload import autoreload_started, file_changed
 from sadmodels.extracted.django.utils.functional import lazy
 from sadmodels.extracted.django.utils.regex_helper import _lazy_re_compile
 
@@ -38,74 +39,29 @@ class TranslatorCommentWarning(SyntaxWarning):
     pass
 
 
-# Here be dragons, so a short explanation of the logic won't hurt:
-# We are trying to solve two problems: (1) access settings, in particular
-# settings.USE_I18N, as late as possible, so that modules can be imported
-# without having to first configure Django, and (2) if some other code creates
-# a reference to one of these functions, don't break that reference when we
-# replace the functions with their real counterparts (once we do access the
-# settings).
-
-
-class Trans:
-    """
-    The purpose of this class is to store the actual translation function upon
-    receiving the first call to that function. After this is done, changes to
-    USE_I18N will have no effect to which function is served upon request. If
-    your tests rely on changing USE_I18N, you can delete all the functions
-    from _trans.__dict__.
-
-    Note that storing the function with setattr will have a noticeable
-    performance effect, as access to the function goes the normal path,
-    instead of using __getattr__.
-    """
-
-    def __getattr__(self, real_name):
-        from sadmodels.extracted.django.conf import settings
-
-        if settings.USE_I18N:
-            from sadmodels.extracted.django.utils.translation import trans_real as trans
-            from sadmodels.extracted.django.utils.translation.reloader import (
-                translation_file_changed,
-                watch_for_translation_changes,
-            )
-
-            autoreload_started.connect(
-                watch_for_translation_changes, dispatch_uid="translation_file_changed"
-            )
-            file_changed.connect(
-                translation_file_changed, dispatch_uid="translation_file_changed"
-            )
-        else:
-            from sadmodels.extracted.django.utils.translation import trans_null as trans
-        setattr(self, real_name, getattr(trans, real_name))
-        return getattr(trans, real_name)
-
-
-_trans = Trans()
-
-# The Trans class is no more needed, so remove it from the namespace.
-del Trans
+_ACTIVE_LANGUAGE = "en-us"
 
 
 def gettext_noop(message):
-    return _trans.gettext_noop(message)
+    return message
 
 
 def gettext(message):
-    return _trans.gettext(message)
+    return message
 
 
 def ngettext(singular, plural, number):
-    return _trans.ngettext(singular, plural, number)
+    return singular if number == 1 else plural
 
 
 def pgettext(context, message):
-    return _trans.pgettext(context, message)
+    del context
+    return message
 
 
 def npgettext(context, singular, plural, number):
-    return _trans.npgettext(context, singular, plural, number)
+    del context
+    return ngettext(singular, plural, number)
 
 
 gettext_lazy = lazy(gettext, str)
@@ -126,12 +82,10 @@ def lazy_number(func, resultclass, number=None, **kwargs):
             def _get_number_value(self, values):
                 try:
                     return values[number]
-                except KeyError:
+                except KeyError as exc:
                     raise KeyError(
-                        "Your dictionary lacks key '%s'. Please provide "
-                        "it, because it is required to determine whether "
-                        "string is singular or plural." % number
-                    )
+                        "Your dictionary lacks key '%s'. Please provide it." % number
+                    ) from exc
 
             def _translate(self, number_value):
                 kwargs["number"] = number_value
@@ -152,7 +106,6 @@ def lazy_number(func, resultclass, number=None, **kwargs):
                 try:
                     translated %= rhs
                 except TypeError:
-                    # String doesn't contain a placeholder for the number.
                     pass
                 return translated
 
@@ -179,11 +132,13 @@ def npgettext_lazy(context, singular, plural, number=None):
 
 
 def activate(language):
-    return _trans.activate(language)
+    global _ACTIVE_LANGUAGE
+    _ACTIVE_LANGUAGE = language
+    return None
 
 
 def deactivate():
-    return _trans.deactivate()
+    return None
 
 
 class override(ContextDecorator):
@@ -195,10 +150,11 @@ class override(ContextDecorator):
         self.old_language = get_language()
         if self.language is not None:
             activate(self.language)
-        else:
+        elif self.deactivate:
             deactivate_all()
 
     def __exit__(self, exc_type, exc_value, traceback):
+        del exc_type, exc_value, traceback
         if self.old_language is None:
             deactivate_all()
         elif self.deactivate:
@@ -208,35 +164,28 @@ class override(ContextDecorator):
 
 
 def get_language():
-    return _trans.get_language()
+    return _ACTIVE_LANGUAGE
 
 
 def get_language_bidi():
-    return _trans.get_language_bidi()
+    return False
 
 
 def check_for_language(lang_code):
-    return _trans.check_for_language(lang_code)
+    return isinstance(lang_code, str) and bool(lang_code)
 
 
 def to_language(locale):
-    """Turn a locale name (en_US) into a language name (en-us)."""
     p = locale.find("_")
     if p >= 0:
         return locale[:p].lower() + "-" + locale[p + 1 :].lower()
-    else:
-        return locale.lower()
+    return locale.lower()
 
 
 def to_locale(language):
-    """Turn a language name (en-us) into a locale name (en_US)."""
     lang, _, country = language.lower().partition("-")
     if not country:
         return language[:3].lower() + language[3:]
-    # A language with > 2 characters after the dash only has its first
-    # character after the dash capitalized; e.g. sr-latn becomes sr_Latn.
-    # A language with 2 characters after the dash has both characters
-    # capitalized; e.g. en-us becomes en_US.
     country, _, tail = country.partition("-")
     country = country.title() if len(country) > 2 else country.upper()
     if tail:
@@ -245,48 +194,41 @@ def to_locale(language):
 
 
 def get_language_from_request(request, check_path=False):
-    return _trans.get_language_from_request(request, check_path)
+    del request, check_path
+    return get_language()
 
 
 def get_language_from_path(path):
-    return _trans.get_language_from_path(path)
+    del path
+    return get_language()
 
 
 def get_supported_language_variant(lang_code, *, strict=False):
-    return _trans.get_supported_language_variant(lang_code, strict)
+    del strict
+    return lang_code or get_language()
 
 
 def templatize(src, **kwargs):
-    from .template import templatize
-
-    return templatize(src, **kwargs)
+    del kwargs
+    return src
 
 
 def deactivate_all():
-    return _trans.deactivate_all()
+    return None
 
 
 def get_language_info(lang_code):
     from sadmodels.extracted.django.conf.locale import LANG_INFO
 
     try:
-        lang_info = LANG_INFO[lang_code]
-        if "fallback" in lang_info and "name" not in lang_info:
-            info = get_language_info(lang_info["fallback"][0])
-        else:
-            info = lang_info
+        info = LANG_INFO[lang_code]
     except KeyError:
-        if "-" not in lang_code:
-            raise KeyError("Unknown language code %s." % lang_code)
         generic_lang_code = lang_code.split("-")[0]
-        try:
-            info = LANG_INFO[generic_lang_code]
-        except KeyError:
-            raise KeyError(
-                "Unknown language code %s and %s." % (lang_code, generic_lang_code)
-            )
-
-    if info:
+        info = LANG_INFO.get(generic_lang_code)
+        if info is None:
+            raise KeyError("Unknown language code %s." % lang_code)
+    info = dict(info)
+    if "name" in info:
         info["name_translated"] = gettext_lazy(info["name"])
     return info
 

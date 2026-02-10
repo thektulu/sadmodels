@@ -7,6 +7,7 @@ from inspect import iscoroutinefunction
 
 from asgiref.sync import async_to_sync, sync_to_async
 
+from sadmodels.runtime import get_debug
 from sadmodels.extracted.django.utils.inspect import func_accepts_kwargs
 
 logger = logging.getLogger("django.dispatch")
@@ -133,10 +134,8 @@ class Signal:
                 of a receiver. This will usually be a string, though it may be
                 anything hashable.
         """
-        from sadmodels.extracted.django.conf import settings
-
         # If DEBUG is on, check that we got a good receiver
-        if settings.configured and settings.DEBUG:
+        if get_debug():
             if not callable(receiver):
                 raise TypeError("Signal receivers must be callable.")
             # Check for **kwargs

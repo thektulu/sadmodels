@@ -52,9 +52,8 @@ class CheckMessage:
         return self.level >= level
 
     def is_silenced(self):
-        from sadmodels.extracted.django.conf import settings
-
-        return self.id in settings.SILENCED_SYSTEM_CHECKS
+        # Sharp-cut mode doesn't support global silenced-check settings.
+        return False
 
 
 class Debug(CheckMessage):

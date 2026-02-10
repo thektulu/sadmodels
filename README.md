@@ -31,6 +31,19 @@ Run a recursive-tree `subjoin()` demo with depth annotation and filtering:
 uv run python examples/subjoin_tree.py
 ```
 
+Run migrations demo CLI (intentionally starts with model changes ahead of migration files):
+
+```bash
+uv run python examples/migrations_demo_cli.py add "will fail first"
+uv run python examples/migrations_demo_cli.py makemigrations
+uv run python examples/migrations_demo_cli.py migrate
+uv run python examples/migrations_demo_cli.py add "works now"
+uv run python examples/migrations_demo_cli.py list
+```
+
+Note: migration discovery currently expects a package path (not a single `.py`
+module), e.g. `migrations_demo.project_migrations.<namespace>`.
+
 ## Runtime Bootstrap
 Use `sadmodels.configure(...)` as the explicit bootstrap entrypoint.
 
@@ -52,6 +65,31 @@ sad.activate()
 ```
 
 Namespace names are strict identifiers (no dots).
+The internal `"migrations"` namespace is auto-injected by `configure()`.
+
+You can also register a namespace by module path string to defer model imports
+until activation:
+
+```python
+sad = configure(
+    databases=...,
+    namespaces={
+        "core": "myproj.models",  # imported on sad.activate()
+    },
+)
+sad.activate()
+```
+
+If the module defines `__sadconfig__` (or `__saconfig__`), that config is
+applied for the namespace during activation.
+
+For remaining extracted-Django internals that still expect a populated global
+registry, opt in explicitly:
+
+```python
+sad = configure(...).activate()
+sad.legacy_registry()
+```
 
 ## License
 This project is distributed under the BSD 3-Clause license. See `LICENSE`.

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone, tzinfo
 
 from asgiref.local import Local
 
-from sadmodels.extracted.django.conf import settings
+from sadmodels.runtime import get_time_zone, get_use_tz
 
 __all__ = [
     "get_fixed_timezone",
@@ -40,16 +40,14 @@ def get_fixed_timezone(offset):
     return timezone(timedelta(minutes=offset), name)
 
 
-# In order to avoid accessing settings at compile time,
-# wrap the logic in a function and cache the result.
 @functools.lru_cache
 def get_default_timezone():
     """
     Return the default time zone as a tzinfo instance.
 
-    This is the time zone defined by settings.TIME_ZONE.
+    This is the time zone configured in sadmodels runtime.
     """
-    return zoneinfo.ZoneInfo(settings.TIME_ZONE)
+    return zoneinfo.ZoneInfo(get_time_zone())
 
 
 # This function exists for consistency with get_current_timezone_name
@@ -148,13 +146,13 @@ def template_localtime(value, use_tz=None):
     Check if value is a datetime and converts it to local time if necessary.
 
     If use_tz is provided and is not None, that will force the value to
-    be converted (or not), overriding the value of settings.USE_TZ.
+    be converted (or not), overriding the runtime USE_TZ setting.
 
     This function is designed for use by the template engine.
     """
     should_convert = (
         isinstance(value, datetime)
-        and (settings.USE_TZ if use_tz is None else use_tz)
+        and ((get_use_tz()) if use_tz is None else use_tz)
         and not is_naive(value)
         and getattr(value, "convert_to_local_time", True)
     )
@@ -199,9 +197,10 @@ def localdate(value=None, timezone=None):
 
 def now():
     """
-    Return an aware or naive datetime.datetime, depending on settings.USE_TZ.
+    Return an aware or naive datetime.datetime, depending on runtime USE_TZ.
     """
-    return datetime.now(tz=UTC if settings.USE_TZ else None)
+    use_tz = get_use_tz()
+    return datetime.now(tz=UTC if use_tz else None)
 
 
 # By design, these four functions don't perform any checks on their arguments.

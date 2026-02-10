@@ -1,4 +1,3 @@
-from sadmodels.extracted.django.conf import settings
 from sadmodels.extracted.django.core.exceptions import ImproperlyConfigured
 from sadmodels.extracted.django.utils.functional import cached_property
 from sadmodels.extracted.django.utils.module_loading import import_string
@@ -18,7 +17,16 @@ class StorageHandler:
     @cached_property
     def backends(self):
         if self._backends is None:
-            self._backends = settings.STORAGES.copy()
+            self._backends = {
+                "default": {
+                    "BACKEND": "sadmodels.extracted.django.core.files.storage.FileSystemStorage",
+                    "OPTIONS": {},
+                },
+                "staticfiles": {
+                    "BACKEND": "sadmodels.extracted.django.core.files.storage.FileSystemStorage",
+                    "OPTIONS": {},
+                },
+            }
         return self._backends
 
     def __getitem__(self, alias):
@@ -29,7 +37,7 @@ class StorageHandler:
                 params = self.backends[alias]
             except KeyError:
                 raise InvalidStorageError(
-                    f"Could not find config for '{alias}' in settings.STORAGES."
+                    f"Could not find config for '{alias}' in storage backends."
                 )
             storage = self.create_storage(params)
             self._storages[alias] = storage
