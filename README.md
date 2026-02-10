@@ -39,3 +39,10 @@ sad.activate()
 ```
 
 Namespace names are strict identifiers (no dots).
+
+## License
+This project is distributed under the BSD 3-Clause license. See `LICENSE`.
+
+This repository contains extracted and modified code from Django. Attribution:
+- `AUTHORS.django`
+- `THIRD_PARTY_NOTICES.md`

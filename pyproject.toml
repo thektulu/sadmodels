@@ -3,6 +3,7 @@ name = "sadmodels"
 version = "0.1.0"
 description = "Django-models-inspired library independent from Django runtime"
 readme = "README.md"
+license = { file = "LICENSE" }
 authors = [
     { name = "Michal Zukowski", email = "thektulu.pp@gmail.com" }
 ]
