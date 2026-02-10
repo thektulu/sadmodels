@@ -22,14 +22,11 @@ def _configure_runtime() -> None:
 _configure_runtime()
 
 
-class Node(models.Model):
+class Node(models.Model, namespace="sadmodels_subjoin_tests"):
     name = models.CharField(max_length=64)
     parent = models.ForeignKey(
         "self", models.CASCADE, null=True, blank=True, related_name="children"
     )
-
-    class Meta:
-        namespace = "sadmodels_subjoin_tests"
 
 
 @pytest.fixture(scope="module", autouse=True)

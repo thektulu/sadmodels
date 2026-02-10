@@ -20,13 +20,10 @@ def _configure_runtime() -> None:
 _configure_runtime()
 
 
-class WeirdNames(models.Model):
+class WeirdNames(models.Model, namespace="sadmodels_sa_accessor_tests"):
     t = models.IntegerField()
     table = models.IntegerField()
     name = models.CharField(max_length=64)
-
-    class Meta:
-        namespace = "sadmodels_sa_accessor_tests"
 
 
 def test_reserved_helpers_still_available():

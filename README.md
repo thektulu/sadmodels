@@ -18,6 +18,13 @@ uv sync
 uv run python -m sadmodels
 ```
 
+## Example
+Run a complete SQLite read/write demo:
+
+```bash
+uv run python examples/sqlite_read_write.py
+```
+
 ## Runtime Bootstrap
 Use `sadmodels.configure(...)` as the explicit bootstrap entrypoint.
 
