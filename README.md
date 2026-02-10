@@ -25,6 +25,12 @@ Run a complete SQLite read/write demo:
 uv run python examples/sqlite_read_write.py
 ```
 
+Run a recursive-tree `subjoin()` demo with depth annotation and filtering:
+
+```bash
+uv run python examples/subjoin_tree.py
+```
+
 ## Runtime Bootstrap
 Use `sadmodels.configure(...)` as the explicit bootstrap entrypoint.
 
