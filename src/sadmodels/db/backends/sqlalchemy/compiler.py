@@ -30,6 +30,7 @@ from sqlalchemy.dialects import sqlite as sa_sqlite
 from sqlalchemy.dialects.postgresql import insert as sa_postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sa_sqlite_insert
 from sqlalchemy.sql import visitors
+from sqlalchemy.sql.selectable import SelectBase
 
 from sadmodels.extracted.django.core.exceptions import FieldError, FullResultSet
 from sadmodels.extracted.django.db.models.constants import OnConflict
@@ -92,7 +93,11 @@ from sadmodels.extracted.django.db.models.sql.compiler import (
 )
 from sadmodels.extracted.django.db.models.sql.datastructures import Join
 from sadmodels.extracted.django.db.models.sql.where import AND, OR, XOR, WhereNode
-from sadmodels.sa import SAExpression, SAD_FIELD_REF_ANNOTATION
+from sadmodels.sa import (
+    SAExpression,
+    SAJoinColumnExpression,
+    SAD_FIELD_REF_ANNOTATION,
+)
 from .errors import (
     UnsupportedTranslation as _UnsupportedTranslation,
     unsupported_backend_capability as _unsupported_backend_capability,
@@ -161,6 +166,9 @@ def _collect_cols_from_expression(expr, out):
         for col in expr.get_external_cols():
             if isinstance(col, Col):
                 out[col.alias].add(col.target.column)
+        return
+    if isinstance(expr, SAJoinColumnExpression):
+        out[expr.sa_join_alias].add(expr.sa_join_column)
         return
     if isinstance(expr, Col):
         out[expr.alias].add(expr.target.column)
@@ -261,6 +269,63 @@ def _build_from_clause(query, select, where, having, group_by):
             raise _unsupported_query_shape(
                 f"Unsupported join type {clause.join_type!r} on alias {alias!r}."
             )
+
+    sad_subjoins = getattr(query, "_sad_subjoins", ())
+    for spec in sad_subjoins:
+        alias = spec["alias"]
+        if alias in alias_tables:
+            raise _unsupported_query_shape(
+                f"Subjoin alias {alias!r} conflicts with an existing alias."
+            )
+        selectable = spec["selectable"]
+        left_alias = spec.get("left_alias") or base_alias
+        how = spec.get("how", "inner")
+        on_map = spec["on"]
+        if left_alias not in alias_tables:
+            raise _unsupported_query_shape(
+                f"Subjoin left alias {left_alias!r} was not resolved."
+            )
+
+        if isinstance(selectable, SelectBase):
+            joined = selectable.subquery(alias)
+        elif (
+            hasattr(selectable, "c")
+            and getattr(selectable, "name", None) == alias
+        ):
+            joined = selectable
+        elif hasattr(selectable, "alias"):
+            joined = selectable.alias(alias)
+        else:
+            raise _unsupported_query_shape(
+                f"Subjoin selectable for alias {alias!r} is not a SQLAlchemy selectable."
+            )
+
+        required_cols = set(on_map.values())
+        required_cols.update(alias_columns.get(alias, set()))
+        for col_name in required_cols:
+            if col_name not in joined.c:
+                raise _unsupported_query_shape(
+                    f"Subjoin alias {alias!r} has no column {col_name!r}."
+                )
+
+        on_conditions = []
+        for left_col, right_col in on_map.items():
+            left_table = alias_tables[left_alias]
+            if left_col not in left_table.c:
+                raise _unsupported_query_shape(
+                    f"Subjoin left alias {left_alias!r} has no column {left_col!r}."
+                )
+            on_conditions.append(left_table.c[left_col] == joined.c[right_col])
+        on_expr = and_(*on_conditions)
+        if how == "inner":
+            from_clause = from_clause.join(joined, on_expr)
+        elif how == "left":
+            from_clause = from_clause.outerjoin(joined, on_expr)
+        else:
+            raise _unsupported_query_shape(
+                f"Subjoin alias {alias!r} uses unsupported join mode {how!r}."
+            )
+        alias_tables[alias] = joined
 
     return from_clause, alias_tables, base_alias
 
@@ -966,6 +1031,20 @@ def _translate_expression(
         )
     if isinstance(expr, SAExpression):
         return _resolve_sa_expression(expr, query, alias_tables, base_alias)
+    if isinstance(expr, SAJoinColumnExpression):
+        alias = expr.sa_join_alias
+        if alias in alias_tables:
+            table_expr = alias_tables[alias]
+        elif outer_alias_tables and alias in outer_alias_tables:
+            table_expr = outer_alias_tables[alias]
+        else:
+            raise _UnsupportedTranslation(f"Unknown subjoin alias {alias!r}.")
+        column_name = expr.sa_join_column
+        if column_name not in table_expr.c:
+            raise _UnsupportedTranslation(
+                f"Unknown subjoin column {column_name!r} on alias {alias!r}."
+            )
+        return table_expr.c[column_name]
     if isinstance(expr, RawSQL):
         raise _UnsupportedTranslation(
             "RawSQL is forbidden in SQLAlchemy compiler; use SA(...)."
@@ -1553,7 +1632,7 @@ class SQLCompiler(ExtractedSQLCompiler):
         return True
 
     def compile(self, node):
-        if isinstance(node, (Query, Subquery, Exists)):
+        if isinstance(node, (Query, Subquery, Exists, SAJoinColumnExpression)):
             # pre_sql_setup() compiles select entries for bookkeeping. For
             # query expressions we compile them later through SQLAlchemy AST.
             return "NULL", []

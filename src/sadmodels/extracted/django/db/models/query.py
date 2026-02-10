@@ -1891,6 +1891,103 @@ class QuerySet(AltersData):
         clone.query.add_extra(select, select_params, where, params, tables, order_by)
         return clone
 
+    def subjoin(
+        self,
+        selectable,
+        *,
+        alias=None,
+        on=None,
+        how="inner",
+        left_alias=None,
+        annotate=None,
+    ):
+        """
+        Join a SQLAlchemy Core selectable into the query FROM clause.
+
+        This is a sadmodels-only API for SQLAlchemy backends that provides
+        explicit joined-subquery/CTE composition while staying on QuerySet.
+        """
+        self._not_support_combined_queries("subjoin")
+        if self.query.is_sliced:
+            raise TypeError("Cannot change a query once a slice has been taken.")
+        how = how.lower()
+        if how not in {"inner", "left"}:
+            raise ValueError("subjoin() 'how' must be either 'inner' or 'left'.")
+
+        if on is None:
+            on = {"id": "id"}
+        if not isinstance(on, dict) or not on:
+            raise ValueError("subjoin() 'on' must be a non-empty mapping.")
+
+        # Normalize model field names to concrete column names on the left side.
+        normalized_on = {}
+        for left_key, right_key in on.items():
+            if not isinstance(left_key, str) or not isinstance(right_key, str):
+                raise ValueError("subjoin() 'on' keys/values must be strings.")
+            try:
+                field = self.model._meta.get_field(left_key)
+            except Exception:
+                normalized_left = left_key
+            else:
+                normalized_left = field.column
+            normalized_on[normalized_left] = right_key
+
+        clone = self._chain()
+        joins = list(getattr(clone.query, "_sad_subjoins", ()))
+
+        if alias is None:
+            used_aliases = {
+                spec.get("alias")
+                for spec in joins
+                if isinstance(spec.get("alias"), str)
+            }
+            idx = 1
+            while True:
+                candidate = f"sj{idx}"
+                if candidate not in used_aliases:
+                    alias = candidate
+                    break
+                idx += 1
+        elif not isinstance(alias, str) or not alias:
+            raise ValueError("subjoin() alias must be a non-empty string when provided.")
+
+        if any(spec.get("alias") == alias for spec in joins):
+            raise ValueError(f"subjoin alias {alias!r} is already registered.")
+        joins.append(
+            {
+                "alias": alias,
+                "selectable": selectable,
+                "on": normalized_on,
+                "how": how,
+                "left_alias": left_alias,
+            }
+        )
+        clone.query._sad_subjoins = tuple(joins)
+
+        if annotate:
+            from sadmodels.sa import SAJoinColumnExpression
+
+            annotations = {}
+            for target_name, ref in annotate.items():
+                if isinstance(ref, tuple):
+                    if len(ref) != 2:
+                        raise ValueError(
+                            "subjoin annotate tuple must be (column_name, output_field)."
+                        )
+                    column_name, output_field = ref
+                else:
+                    column_name, output_field = ref, None
+                if not isinstance(column_name, str):
+                    raise ValueError(
+                        "subjoin annotate values must be column names or (name, field) tuples."
+                    )
+                annotations[target_name] = SAJoinColumnExpression(
+                    alias, column_name, output_field=output_field
+                )
+            clone = clone.annotate(**annotations)
+
+        return clone
+
     def reverse(self):
         """Reverse the ordering of the QuerySet."""
         if self.query.is_sliced:
